@@ -11,6 +11,8 @@ Subcommands:
   migrate-origin              move a signature-less install onto a signed origin
   switch REF                  bootc switch to a BlossomOS image, signed if possible
   lock-layering true|false    forbid/allow rpm-ostree layering (integrity mode)
+  enable-verity               seal /usr: fs-verity on every ostree object, so
+                              the initramfs can make composefs require it
   attest --nonce HEX --out D  TPM quote plus event logs for a remote verifier
   activate --credential F     TPM2_ActivateCredential for the attestation key
 see docs/INTEGRITY.md in the image repository for what a verifier checks. The ISO's
@@ -542,6 +544,93 @@ def cmd_lock_layering(args):
         subprocess.run(["rpm-ostree", "reload"], check=False)
     result["changed"] = True
     return 0, result
+OSTREE_REPO = "/sysroot/ostree/repo"
+OSTREE_DEPLOY = "/sysroot/ostree/deploy"
+VERITY_STAMP = f"{OSTREE_REPO}/blossomos-verity"
+
+
+def _fs_type(path):
+    return subprocess.run(["stat", "-f", "-c", "%T", path], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+def _source_device(path):
+    return subprocess.run(["findmnt", "-n", "-o", "SOURCE", "--target", path],
+                          capture_output=True, text=True, check=True).stdout.strip().split("[")[0]
+
+
+def _verity_supported(path):
+    fs = _fs_type(path)
+    if fs == "btrfs":
+        return True, fs
+    if fs in ("ext2/ext3", "ext4"):
+        dev = _source_device(path)
+        out = subprocess.run(["tune2fs", "-l", dev], capture_output=True, text=True).stdout
+        features = next((l for l in out.splitlines() if l.startswith("Filesystem features:")), "")
+        return "verity" in features.split(), "ext4"
+    return False, fs
+
+
+def _missing_verity(paths):
+    """Files among paths without the fs-verity flag, checked in batches."""
+    missing = []
+    for i in range(0, len(paths), 2000):
+        batch = paths[i:i + 2000]
+        out = subprocess.run(["lsattr", "-d", "--", *batch], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            flags, _, name = line.partition(" ")
+            if "V" not in flags:
+                missing.append(name)
+    return missing
+
+
+def cmd_enable_verity(args):
+    """Seal /usr. Turns on fs-verity for every ostree object and composefs
+    image (ostree admin post-copy) and makes ostree add it to new objects. Only
+    once all of them carry it does it write the stamp the initramfs looks for;
+    from the next boot composefs then requires fs-verity, so no file under /usr
+    can be changed even by root. Never touches the boot path itself: without
+    the stamp a machine boots exactly as before."""
+    require_root()
+    result = {"stamp": VERITY_STAMP, "sealed": False}
+    if os.path.exists(VERITY_STAMP):
+        result["sealed"] = True
+        say("fs-verity is already enabled for /usr.")
+        return 0, result
+    supported, fs = _verity_supported(OSTREE_REPO)
+    result["filesystem"] = fs
+    if not supported:
+        result["error"] = "verity-unavailable"
+        say(f"This {fs} file system can't carry fs-verity. Sealing /usr needs a "
+            "reinstall onto btrfs (the default for new installs).")
+        return 3, result
+    # A private mount namespace: /sysroot stays read-only for everything else.
+    script = (
+        "set -e; mount -o remount,rw /sysroot; "
+        f"ostree config --repo={OSTREE_REPO} set ex-integrity.fsverity yes; "
+        "ostree admin post-copy"
+    )
+    say("Enabling fs-verity for every file of the system image, this takes a few minutes...")
+    subprocess.run(["unshare", "-m", "sh", "-c", script], check=True)
+    objects = []
+    for root, _dirs, files in os.walk(f"{OSTREE_REPO}/objects"):
+        objects.extend(os.path.join(root, f) for f in files if f.endswith(".file"))
+    images = [os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs")
+              for osname in os.listdir(OSTREE_DEPLOY)
+              for d in os.listdir(os.path.join(OSTREE_DEPLOY, osname, "deploy"))
+              if os.path.exists(os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs"))]
+    missing = _missing_verity(objects + images)
+    result.update({"objects": len(objects), "images": len(images), "missing": len(missing)})
+    if missing:
+        log(f"{len(missing)} files still lack fs-verity, e.g. {missing[0]}; not sealing")
+        return 2, result
+    subprocess.run(["unshare", "-m", "sh", "-c",
+                    f"mount -o remount,rw /sysroot && echo sealed > {VERITY_STAMP}"], check=True)
+    result["sealed"] = True
+    say("/usr is sealed with fs-verity from the next boot on.")
+    return 0, result
+
+
 def tpm2(*argv, **kw):
     return subprocess.run(["tpm2_" + argv[0], *argv[1:]], check=True, **kw)
 
@@ -643,6 +732,9 @@ def main():
     s.add_argument("state", choices=("true", "false"))
     s.add_argument("--reload", action="store_true", help="make rpm-ostreed pick it up now")
     s.set_defaults(func=cmd_lock_layering)
+    s = sub.add_parser("enable-verity", parents=[common],
+                       help="seal /usr with fs-verity from the next boot on")
+    s.set_defaults(func=cmd_enable_verity)
     s = sub.add_parser("attest", parents=[common], help="TPM quote and event logs for a remote verifier")
     s.add_argument("--nonce", required=True, help="verifier-chosen hex nonce")
     s.add_argument("--out", required=True)
