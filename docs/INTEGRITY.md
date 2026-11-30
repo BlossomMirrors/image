@@ -58,7 +58,9 @@ Flatpak instead, or turn integrity mode off.
 - **Initramfs module** (`98blossomos-integrity`): the initramfs is part of the
   signed image and measured by GRUB into PCR 9, so what it records can be
   trusted. It measures the deployment into PCR 15 and gates the boot in
-  integrity mode.
+  integrity mode. systemd-pcrextend only measures by itself on UKI boots, so
+  the module sets `SYSTEMD_FORCE_MEASURE=1` under shim + GRUB; without it
+  PCR 15 stayed empty and no `tpm2-measure.log` was written.
 - **Reference values** (`build_files/shared/integrity-manifest.py`): attached
   to every digest as a cosign attestation of type
   `https://blossomos.org/integrity/v1`.

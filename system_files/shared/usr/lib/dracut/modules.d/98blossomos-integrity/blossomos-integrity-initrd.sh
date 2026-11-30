@@ -26,9 +26,13 @@ integrity_mode() {
     grep -qw 'blossomos.integrity=1' /proc/cmdline
 }
 
+# systemd only measures on systems booted through systemd-stub (a UKI) and
+# silently does nothing under shim + GRUB, leaving PCR 15 empty.
+# SYSTEMD_FORCE_MEASURE makes it measure anyway; it also writes the event to
+# /run/log/systemd/tpm2-measure.log, which a remote verifier replays.
 extend() {
     [[ -x /usr/lib/systemd/systemd-pcrextend ]] || return 1
-    /usr/lib/systemd/systemd-pcrextend --graceful --pcr="${PCR}" "$1"
+    SYSTEMD_FORCE_MEASURE=1 /usr/lib/systemd/systemd-pcrextend --graceful --pcr="${PCR}" "$1"
 }
 
 # Everything that makes a deployment differ from the image it was pulled
@@ -126,8 +130,10 @@ measure() {
         "blossomos-gate:${gate}"; do
         extend "${word}" || measured=no
     done
-    # --graceful turns a missing TPM into success, so check for one as well
+    # --graceful turns a missing TPM into success, so check for one and for
+    # the measurement log as well
     [[ -e /dev/tpmrm0 || -e /dev/tpm0 ]] || measured=no
+    [[ -s /run/log/systemd/tpm2-measure.log ]] || measured=no
 
     cat >"${STATE_DIR}/initrd.env" <<EOF
 OSTREE=yes
