@@ -137,10 +137,13 @@ build_and_push() {
     # The commit and its composefs image are reproducible from the image
     # digest, so every installed copy of this digest mounts exactly this /usr.
     echo "==> Computing the composefs digest of ${REMOTE_DIGEST_REF}"
-    CFS_DIR="$(mktemp -d)"
+    # The deploy unpacks the whole image (~12 GB): keep it off a tmpfs /tmp.
+    CFS_DIR="$(mktemp -d -p /var/tmp blossomos-cfs.XXXXXX)"
+    trap 'rm -rf "${CFS_DIR}"' EXIT
     COMPOSEFS_DIGEST="$("${PODMAN}" run --rm --privileged --security-opt label=disable \
         --volume "${CFS_DIR}:/work" --entrypoint /usr/bin/bash "${LOCAL_REF}" -c '
             set -euo pipefail
+            mkdir -p /work/sr
             ostree admin init-fs --modern /work/sr >/dev/null
             ostree admin os-init --sysroot=/work/sr default >/dev/null
             ostree container image deploy --sysroot /work/sr --stateroot default \
