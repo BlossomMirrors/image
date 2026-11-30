@@ -51,6 +51,10 @@ dnf5 -y install \
     micro \
     python3-pip
 
+# The license service behind liblicense 2 (licensing repository). Skipped,
+# not fatal, until the repository carries it, so image builds keep working.
+dnf5 -y install --enablerepo="${REPO_ID}" --skip-unavailable blossomos-licensed
+
 # Use our sweeping-bar theme instead of the stock spinner; 19-initramfs.sh
 # rebuilds the initramfs later in the build and will pick this up
 plymouth-set-default-theme blossom

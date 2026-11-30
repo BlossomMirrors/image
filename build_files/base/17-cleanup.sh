@@ -32,6 +32,10 @@ systemctl enable blossomos-brcmfmac43602.service
 systemctl enable blossomos-grub-migrate.service
 systemctl enable blossomos-firewall-migrate.service
 systemctl enable ufw.service
+# Socket activated, only runs while an application asks for a license check
+if [[ -f /usr/lib/systemd/system/blossomos-licensed.socket ]]; then
+    systemctl enable blossomos-licensed.socket
+fi
 systemctl enable blossomos-snapper-setup.service
 systemctl enable blossomos-snapper-exclude.service
 systemctl enable blossomos-home-reset.service
