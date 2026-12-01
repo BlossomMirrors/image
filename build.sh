@@ -143,6 +143,10 @@ build_and_push() {
     COMPOSEFS_DIGEST="$("${PODMAN}" run --rm --privileged --security-opt label=disable \
         --volume "${CFS_DIR}:/work" --entrypoint /usr/bin/bash "${LOCAL_REF}" -c '
             set -euo pipefail
+            # ostree makes each deployment root immutable (chattr +i), and the
+            # tree is owned by container root: clean up from in here, the host
+            # rm cannot.
+            trap "chattr -i /work/sr/ostree/deploy/*/deploy/*.0 2>/dev/null || true; rm -rf /work/sr" EXIT
             mkdir -p /work/sr
             ostree admin init-fs --modern /work/sr >/dev/null
             ostree admin os-init --sysroot=/work/sr default >/dev/null
