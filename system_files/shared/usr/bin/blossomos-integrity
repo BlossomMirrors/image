@@ -595,6 +595,41 @@ def _deployments():
             if os.path.exists(os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs"))]
 
 
+def _cfs_lacks_digests(image):
+    """True when a composefs image points at backing files without their
+    fs-verity digests. ostree only writes the digests into images it creates
+    while ex-integrity.fsverity is on, and overlayfs refuses every such file
+    once fs-verity is required ("metacopy file has no digest specified")."""
+    dump = subprocess.Popen(["composefs-info", "dump", image], stdout=subprocess.PIPE, text=True)
+    lacks = False
+    for line in dump.stdout:
+        # path size mode nlink uid gid rdev mtime payload content digest xattrs
+        f = line.split(" ", 11)
+        if len(f) > 10 and f[2].startswith("100") and f[8] != "-" and f[10] == "-":
+            lacks = True
+            break
+    dump.stdout.close()
+    dump.kill()
+    dump.wait()
+    return lacks
+
+
+def _regenerate_cfs(deploy):
+    """Write the deployment's composefs image again from its commit, now with
+    fs-verity digests. The deployment root is immutable, so lift that for the
+    swap only."""
+    image = os.path.join(deploy, ".ostree.cfs")
+    commit = os.path.basename(deploy).split(".")[0]
+    _sysroot_sh(
+        f'd="{deploy}"; chattr -i "$d"; '
+        f'trap \'chattr +i "$d"\' EXIT; rm -f "$d/.ostree.cfs.new"; '
+        f'ostree --repo={OSTREE_REPO} checkout --composefs {commit} "$d/.ostree.cfs.new"; '
+        'fsverity enable "$d/.ostree.cfs.new"; '
+        'mv -f "$d/.ostree.cfs.new" "$d/.ostree.cfs"; sync'
+    )
+    return image
+
+
 def _verity_mount_test(deploy):
     """Mount the deployment's composefs image the way ostree-prepare-root does
     with fs-verity required, and read what a boot reads first. None when it
@@ -691,6 +726,14 @@ def cmd_enable_verity(args):
     for root, _dirs, files in os.walk(f"{OSTREE_REPO}/objects"):
         objects.extend(os.path.join(root, f) for f in files if f.endswith(".file"))
     deployments = _deployments()
+    # Deployments made before fs-verity was on have images without digests
+    regenerated = []
+    for deploy in deployments:
+        if _cfs_lacks_digests(os.path.join(deploy, ".ostree.cfs")):
+            say(f"Rebuilding the system image index of {os.path.basename(deploy)} with fs-verity digests...")
+            _regenerate_cfs(deploy)
+            regenerated.append(os.path.basename(deploy))
+    result["regenerated"] = regenerated
     images = [os.path.join(d, ".ostree.cfs") for d in deployments]
     missing = _missing_verity(objects + images)
     result.update({"objects": len(objects), "images": len(images), "missing": len(missing)})
