@@ -59,6 +59,13 @@ Flatpak instead, or turn integrity mode off.
   signed image and measured by GRUB into PCR 9, so what it records can be
   trusted. It measures the deployment into PCR 15 and gates the boot in
   integrity mode.
+- **fs-verity sealing** (`blossomos-verity-seal.service`, same initramfs
+  module): when composefs runs in `verity` or `signed` mode, enables
+  fs-verity on every ostree object and composefs image that lacks it before
+  `ostree-prepare-root` mounts `/usr`, and sets `ex-integrity.fsverity` in the
+  repository. Without it, objects written before verity was turned on make
+  `/usr` unreadable (`EIO`) and the boot fails at `/sbin/init`. The first
+  boot after turning verity on takes a few minutes.
 - **Reference values** (`build_files/shared/integrity-manifest.py`): attached
   to every digest as a cosign attestation of type
   `https://blossomos.org/integrity/v1`.
