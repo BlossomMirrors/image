@@ -130,8 +130,36 @@ build_and_push() {
     fi
 
     # Reference values for remote attestation (see docs/INTEGRITY.md). The
-    # predicate carries the whole /usr file manifest, a few MB, which is too
-    # large for the public Rekor transparency log.
+    # attestation stays out of the public Rekor log (--tlog-upload=false).
+    #
+    # The composefs digest: deploy the pushed digest into a scratch sysroot
+    # the way a client does and measure the composefs image ostree generates.
+    # The commit and its composefs image are reproducible from the image
+    # digest, so every installed copy of this digest mounts exactly this /usr.
+    echo "==> Computing the composefs digest of ${REMOTE_DIGEST_REF}"
+    # The deploy unpacks the whole image (~12 GB): keep it off a tmpfs /tmp.
+    CFS_DIR="$(mktemp -d -p /var/tmp blossomos-cfs.XXXXXX)"
+    trap 'rm -rf "${CFS_DIR}"' EXIT
+    COMPOSEFS_DIGEST="$("${PODMAN}" run --rm --privileged --security-opt label=disable \
+        --volume "${CFS_DIR}:/work" --entrypoint /usr/bin/bash "${LOCAL_REF}" -c '
+            set -euo pipefail
+            # ostree makes each deployment root immutable (chattr +i), and the
+            # tree is owned by container root: clean up from in here, the host
+            # rm cannot.
+            trap "chattr -i /work/sr/ostree/deploy/*/deploy/*.0 2>/dev/null || true; rm -rf /work/sr" EXIT
+            mkdir -p /work/sr
+            ostree admin init-fs --modern /work/sr >/dev/null
+            ostree admin os-init --sysroot=/work/sr default >/dev/null
+            ostree container image deploy --sysroot /work/sr --stateroot default \
+                --imgref "ostree-unverified-registry:'"${REMOTE_DIGEST_REF}"'" >&2
+            composefs-info measure-file /work/sr/ostree/deploy/default/deploy/*.0/.ostree.cfs')"
+    rm -rf "${CFS_DIR}"
+    if [[ ! "${COMPOSEFS_DIGEST}" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "ERROR: could not compute the composefs digest (got '${COMPOSEFS_DIGEST}')" >&2
+        exit 1
+    fi
+    echo "==> composefs digest: ${COMPOSEFS_DIGEST}"
+
     echo "==> Attesting integrity reference values for ${REMOTE_DIGEST_REF}"
     PREDICATE_DIR="$(mktemp -d)"
     "${PODMAN}" run --rm --network=none --security-opt label=disable \
@@ -140,7 +168,8 @@ build_and_push() {
         --entrypoint /usr/bin/python3 \
         "${LOCAL_REF}" /tmp/integrity-manifest.py \
         --repository "${REGISTRY}/${REGISTRY_ORG}/${REGISTRY_IMAGE}" \
-        --digest "${DIGEST}" --tag "${REMOTE_TAG}" --out /out/predicate.json
+        --digest "${DIGEST}" --tag "${REMOTE_TAG}" --composefs "${COMPOSEFS_DIGEST}" \
+        --out /out/predicate.json
     COSIGN_PASSWORD="" cosign attest --yes --key "${SCRIPT_DIR}/cosign.key" \
         --type "https://blossomos.org/integrity/v1" \
         --predicate "${PREDICATE_DIR}/predicate.json" \

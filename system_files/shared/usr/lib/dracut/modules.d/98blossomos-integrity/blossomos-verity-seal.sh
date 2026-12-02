@@ -101,10 +101,11 @@ main() {
     fi
 
     # Have ostree seal objects as it writes them from now on
-    if [[ "$(ostree --repo="${REPO}" config get ex-integrity.fsverity 2>/dev/null)" != true ]]; then
-        ostree --repo="${REPO}" config set ex-integrity.fsverity true 2>/dev/null \
-            || log "can't set ex-integrity.fsverity in the repository"
-    fi
+    case "$(ostree --repo="${REPO}" config get ex-integrity.fsverity 2>/dev/null)" in
+        yes|true|1) ;;
+        *) ostree --repo="${REPO}" config set ex-integrity.fsverity yes 2>/dev/null \
+            || log "can't set ex-integrity.fsverity in the repository" ;;
+    esac
 
     sync
     [[ "${was_ro}" == yes ]] && mount -o remount,ro /sysroot

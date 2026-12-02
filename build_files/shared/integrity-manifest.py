@@ -7,6 +7,10 @@ values a remote verifier compares a TPM quote against (see docs/INTEGRITY.md):
 
   kernels[].initramfs_sha256  GRUB measures the initramfs file into PCR 9
   kernels[].vmlinuz_sha256    likewise for the kernel
+  composefs                   fs-verity digest of the composefs image ostree
+                              builds for this digest; the initramfs measures
+                              the one it mounts into PCR 15 (build.sh computes
+                              it by deploying the pushed digest, --composefs)
 """
 
 import argparse
@@ -45,6 +49,7 @@ def main():
     p.add_argument("--digest", required=True)
     p.add_argument("--tag", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--composefs", help="fs-verity digest of the deployment's .ostree.cfs")
     args = p.parse_args()
 
     predicate = {
@@ -52,6 +57,10 @@ def main():
         "image": {"repository": args.repository, "digest": args.digest, "tag": args.tag},
         "kernels": kernels(),
     }
+    if args.composefs:
+        if not (len(args.composefs) == 64 and all(c in "0123456789abcdef" for c in args.composefs)):
+            p.error("--composefs must be a lowercase hex SHA-256 digest")
+        predicate["composefs"] = args.composefs
     with open(args.out, "w") as f:
         json.dump(predicate, f, indent=1)
         f.write("\n")

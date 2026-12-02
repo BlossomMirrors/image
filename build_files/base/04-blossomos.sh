@@ -51,6 +51,10 @@ dnf5 -y install \
     micro \
     python3-pip
 
+# The license service behind liblicense 2 (licensing repository). Skipped,
+# not fatal, until the repository carries it, so image builds keep working.
+dnf5 -y install --enablerepo="${REPO_ID}" --skip-unavailable blossomos-licensed
+
 # Use our sweeping-bar theme instead of the stock spinner; 19-initramfs.sh
 # rebuilds the initramfs later in the build and will pick this up
 plymouth-set-default-theme blossom
@@ -97,6 +101,21 @@ done < <(rpm -qpR /tmp/blossom/blossomos-shellconfig*.rpm /tmp/blossom/plasma-pa
     grep -vE '^(rpmlib\(|\()' | grep -v ' ' | sort -u)
 if ((${#BLOSSOM_MISSING_DEPS[@]})); then
     dnf5 -y install --enablerepo="${REPO_ID}" "${BLOSSOM_MISSING_DEPS[@]}"
+fi
+# Their files are laid over files other packages own (e.g. kf6-kirigami-addons'
+# Avatar.qml). If a later transaction in this build upgrades such an owner,
+# rpm refuses to replace the overlaid files and the build fails, so bring the
+# owners up to date first. The Plasma packages they require by exact version
+# range are left alone; those are pinned on purpose (see the Session KCM above).
+BLOSSOM_PINNED="$(rpm -qpR /tmp/blossom/blossomos-shellconfig*.rpm /tmp/blossom/plasma-patches-blossom*.rpm |
+    sed -n 's/^(\([^ ]*\) .*/\1/p' | sort -u)"
+mapfile -t BLOSSOM_OVERLAID_OWNERS < <(
+    rpm -qpl /tmp/blossom/blossomos-shellconfig*.rpm /tmp/blossom/plasma-patches-blossom*.rpm |
+        while read -r f; do [[ -f "${f}" ]] && rpm -qf --qf '%{NAME}\n' "${f}" 2>/dev/null; done |
+        grep -v '^file ' | sort -u | grep -vxF -f <(printf '%s\n' ${BLOSSOM_PINNED}) || true
+)
+if ((${#BLOSSOM_OVERLAID_OWNERS[@]})); then
+    dnf5 -y upgrade "${BLOSSOM_OVERLAID_OWNERS[@]}"
 fi
 rpm -i --replacefiles /tmp/blossom/blossomos-shellconfig*.rpm /tmp/blossom/plasma-patches-blossom*.rpm
 rm -rf /tmp/blossom

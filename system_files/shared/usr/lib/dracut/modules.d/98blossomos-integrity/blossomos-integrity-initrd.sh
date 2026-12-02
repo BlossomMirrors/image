@@ -17,6 +17,9 @@ set -uo pipefail
 CONF_DIR=/usr/lib/blossomos/integrity
 STATE_DIR=/run/blossomos-integrity
 PCR=15
+# Written by `blossomos-integrity enable-verity` once every object of the
+# repository and every composefs image carries fs-verity.
+VERITY_STAMP=/sysroot/ostree/repo/blossomos-verity
 
 log() {
     echo "blossomos-integrity: $*" >&2
@@ -26,9 +29,13 @@ integrity_mode() {
     grep -qw 'blossomos.integrity=1' /proc/cmdline
 }
 
+# systemd only measures on systems booted through systemd-stub (a UKI) and
+# silently does nothing under shim + GRUB, leaving PCR 15 empty.
+# SYSTEMD_FORCE_MEASURE makes it measure anyway; it also writes the event to
+# /run/log/systemd/tpm2-measure.log, which a remote verifier replays.
 extend() {
     [[ -x /usr/lib/systemd/systemd-pcrextend ]] || return 1
-    /usr/lib/systemd/systemd-pcrextend --graceful --pcr="${PCR}" "$1"
+    SYSTEMD_FORCE_MEASURE=1 /usr/lib/systemd/systemd-pcrextend --graceful --pcr="${PCR}" "$1"
 }
 
 # Everything that makes a deployment differ from the image it was pulled
@@ -57,6 +64,40 @@ signed_blossomos_origin() {
     return 1
 }
 
+# The fs-verity digest of the composefs image ostree-prepare-root is about to
+# mount as /usr, or "none". The image's signed reference values name the
+# digest each image must produce.
+composefs_digest() {
+    local image="$1/.ostree.cfs"
+    [[ -f "${image}" ]] && command -v composefs-info >/dev/null || { echo none; return; }
+    composefs-info measure-file "${image}" 2>/dev/null || echo none
+}
+
+has_verity() {
+    command -v lsattr >/dev/null || return 1
+    lsattr -d "$1" 2>/dev/null | awk '{ exit !($1 ~ /V/) }'
+}
+
+# Make ostree-prepare-root require fs-verity for this boot: for the composefs
+# image and for every object it references, so no file under /usr can be
+# swapped or modified. Only for devices that finished the verity migration and
+# whose image really carries fs-verity, so this can never stop a machine that
+# isn't ready from booting. prepare-root reads /etc/ostree/prepare-root.conf
+# of the initramfs instead of /usr/lib's when it exists, so copy it whole.
+enforce_verity() {
+    local deploy="$1"
+    [[ -s "${VERITY_STAMP}" ]] || return 1
+    has_verity "${deploy}/.ostree.cfs" || return 1
+    mkdir -p /etc/ostree
+    awk '
+        /^\[/ { section = $0 }
+        section == "[composefs]" && $0 ~ /^[[:space:]]*enabled[[:space:]]*=/ { print "enabled = verity"; done = 1; next }
+        { print }
+        END { if (!done) print "[composefs]\nenabled = verity" }
+    ' /usr/lib/ostree/prepare-root.conf >/etc/ostree/prepare-root.conf 2>/dev/null || return 1
+    return 0
+}
+
 refuse_boot() {
     local reasons="$1"
     log "refusing to boot: ${reasons}"
@@ -77,7 +118,7 @@ EOF
 }
 
 measure() {
-    local ostree_arg deploy origin csum ref unlocked modified digest signature mode gate reasons measured
+    local ostree_arg deploy origin csum ref unlocked modified digest signature mode gate reasons measured cfs verity
     mkdir -p "${STATE_DIR}"
 
     ostree_arg="$(tr ' ' '\n' </proc/cmdline | sed -n 's/^ostree=//p' | tail -n1)"
@@ -103,6 +144,10 @@ measure() {
     signature=unsigned
     signed_blossomos_origin "${ref}" && signature=signed
 
+    cfs="$(composefs_digest "${deploy}")"
+    verity=off
+    enforce_verity "${deploy}" && verity=enforced
+
     mode=off
     integrity_mode && mode=enforcing
 
@@ -116,18 +161,22 @@ measure() {
 
     measured=yes
     for word in \
-        "blossomos-integrity:v1" \
+        "blossomos-integrity:v2" \
         "blossomos-image:${ref:-none}" \
         "blossomos-manifest-digest:${digest}" \
         "blossomos-signature:${signature}" \
         "blossomos-usr:${unlocked}" \
         "blossomos-modified:${modified}" \
+        "blossomos-composefs:${cfs}" \
+        "blossomos-verity:${verity}" \
         "blossomos-mode:${mode}" \
         "blossomos-gate:${gate}"; do
         extend "${word}" || measured=no
     done
-    # --graceful turns a missing TPM into success, so check for one as well
+    # --graceful turns a missing TPM into success, so check for one and for
+    # the measurement log as well
     [[ -e /dev/tpmrm0 || -e /dev/tpm0 ]] || measured=no
+    [[ -s /run/log/systemd/tpm2-measure.log ]] || measured=no
 
     cat >"${STATE_DIR}/initrd.env" <<EOF
 OSTREE=yes
@@ -137,6 +186,8 @@ MANIFEST_DIGEST=${digest}
 SIGNATURE=${signature}
 USR=${unlocked}
 MODIFIED=${modified}
+COMPOSEFS=${cfs}
+VERITY=${verity}
 MODE=${mode}
 GATE=${gate}
 MEASURED=${measured}
