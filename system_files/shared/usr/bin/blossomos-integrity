@@ -616,14 +616,17 @@ def _cfs_lacks_digests(image):
 
 def _regenerate_cfs(deploy):
     """Write the deployment's composefs image again from its commit, now with
-    fs-verity digests. The deployment root is immutable, so lift that for the
-    swap only."""
+    fs-verity digests. ostree hard links its temporary file into place, which
+    fails across mounts (EXDEV), so it writes inside the repository and the
+    result is copied into the deployment. The deployment root is immutable, so
+    lift that for the swap only."""
     image = os.path.join(deploy, ".ostree.cfs")
     commit = os.path.basename(deploy).split(".")[0]
     _sysroot_sh(
-        f'd="{deploy}"; chattr -i "$d"; '
-        f'trap \'chattr +i "$d"\' EXIT; rm -f "$d/.ostree.cfs.new"; '
-        f'ostree --repo={OSTREE_REPO} checkout --composefs {commit} "$d/.ostree.cfs.new"; '
+        f'd="{deploy}"; t="{OSTREE_REPO}/tmp/blossomos-cfs-{commit}"; '
+        f'trap \'rm -f "$t"; chattr +i "$d"\' EXIT; rm -f "$t"; cd "{OSTREE_REPO}/tmp"; '
+        f'ostree --repo={OSTREE_REPO} checkout --composefs {commit} "$t"; '
+        'chattr -i "$d"; rm -f "$d/.ostree.cfs.new"; cp "$t" "$d/.ostree.cfs.new"; '
         'fsverity enable "$d/.ostree.cfs.new"; '
         'mv -f "$d/.ostree.cfs.new" "$d/.ostree.cfs"; sync'
     )
