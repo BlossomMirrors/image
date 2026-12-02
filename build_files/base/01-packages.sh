@@ -200,8 +200,10 @@ rm -f /usr/share/applications/footclient.desktop
 echo "Installing COPR packages with isolated repo enablement..."
 
 # From ublue-os/packages
+# ublue-os-libvirt-workarounds: makes libvirt work on an image based system
 copr_install_isolated "ublue-os/packages" \
     "oversteer-udev" \
+    "ublue-os-libvirt-workarounds" \
     "uupd"
 
 # Version-specific COPR packages
@@ -317,10 +319,5 @@ rm -rf /usr/share/plasma/look-and-feel/org.fedoraproject.fedora.desktop/
 #fi
 
 dnf -y install --setopt=install_weak_deps=False plasma-firewall plasma-firewall-ufw
-
-# Install DX specific packages
-if [[ "${IMAGE_FLAVOR}" == "dx" ]]; then
-  /ctx/build_files/dx/00-dx.sh
-fi
 
 echo "::endgroup::"

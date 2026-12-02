@@ -8,7 +8,7 @@ enroll-ublue:
     #!/usr/bin/env bash
     set -e
 
-    KEY=/etc/pki/akmods/certs/akmods-ublue.der
+    KEY=/usr/share/blossomos/secureboot/akmods-ublue.der
     if [[ ! -f "$KEY" ]]; then
         gum style --foreground 1 "Universal Blue key not found at $KEY"
         exit 1

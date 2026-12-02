@@ -9,6 +9,14 @@ source /ctx/build_files/shared/blossom-repo.sh
 #shellcheck source=build_files/shared/copr-helpers.sh
 source /ctx/build_files/shared/copr-helpers.sh
 
+# Which kernel this image ships (KERNEL_FLAVOR build-arg, see the Justfile):
+#   ublue     - Universal Blue's build of Fedora's kernel from the akmods image
+#               (mounted at /tmp/kernel-rpms), which anti-cheat in games like
+#               Fortnite accepts. Every image but "custom" uses this one.
+#   blossomos - our patched kernel from repo.blossomos.org (Apple T2 Touch Bar,
+#               keyboard and WiFi patches), only in the "custom" image.
+KERNEL_FLAVOR="${KERNEL_FLAVOR:-ublue}"
+
 # BlossomOS kernel build
 # Not derived from the KERNEL build-arg. KERNEL picks the closest matching
 # ublue-os akmods image, whose ostree.linux label carries a fc45 dist tag,
@@ -26,49 +34,83 @@ done
 # cleanup leftovers that are not covered by kernel-* packages for some reason
 rm -rf /usr/lib/modules
 
-# Install Kernel (pinned build from repo.blossomos.org, not Fedora's stock build)
-#
-# An ordinary `dnf5 install --enablerepo=...` can't be trusted to pick the
-# blossomos copy over a same or higher versioned one in the base Fedora
-# repos. Download the RPMs from the blossom repo explicitly and install the
-# local files, so there is no repo resolution to get wrong.
-KERNEL_PKGS=(
-    "kernel-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-core-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-modules-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-modules-core-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-modules-extra-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-devel-${BLOSSOM_KERNEL_VERSION}"
-    "kernel-devel-matched-${BLOSSOM_KERNEL_VERSION}"
-)
+case "${KERNEL_FLAVOR}" in
+blossomos)
+    # Install Kernel (pinned build from repo.blossomos.org, not Fedora's stock build)
+    #
+    # An ordinary `dnf5 install --enablerepo=...` can't be trusted to pick the
+    # blossomos copy over a same or higher versioned one in the base Fedora
+    # repos. Download the RPMs from the blossom repo explicitly and install the
+    # local files, so there is no repo resolution to get wrong.
+    KERNEL_PKGS=(
+        "kernel-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-core-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-modules-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-modules-core-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-modules-extra-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-devel-${BLOSSOM_KERNEL_VERSION}"
+        "kernel-devel-matched-${BLOSSOM_KERNEL_VERSION}"
+    )
 
-mkdir -p /tmp/blossom-kernel
-dnf5 download --destdir=/tmp/blossom-kernel --disablerepo='*' --enablerepo="${BLOSSOM_REPO_ID}" "${KERNEL_PKGS[@]}"
-dnf5 install -y /tmp/blossom-kernel/*.rpm
-rm -rf /tmp/blossom-kernel
+    mkdir -p /tmp/blossom-kernel
+    dnf5 download --destdir=/tmp/blossom-kernel --disablerepo='*' --enablerepo="${BLOSSOM_REPO_ID}" "${KERNEL_PKGS[@]}"
+    dnf5 install -y /tmp/blossom-kernel/*.rpm
+    rm -rf /tmp/blossom-kernel
+
+    # Files that only make sense with our kernel's patches, e.g. the T2
+    # keyboard drivers for the initramfs, which the stock kernel lacks and
+    # dracut would fail the build over.
+    rsync -rvKl /ctx/system_files/custom/ /
+    ;;
+ublue)
+    # kernel-devel(-matched) too, the akmods/dkms builds below need it
+    dnf5 install -y \
+        /tmp/kernel-rpms/kernel-[0-9]*.rpm \
+        /tmp/kernel-rpms/kernel-core-*.rpm \
+        /tmp/kernel-rpms/kernel-modules-*.rpm \
+        /tmp/kernel-rpms/kernel-devel-*.rpm
+    ;;
+*)
+    echo "ERROR: unknown KERNEL_FLAVOR '${KERNEL_FLAVOR}' (expected ublue or blossomos)" >&2
+    exit 1
+    ;;
+esac
 
 dnf5 versionlock add kernel kernel-devel kernel-devel-matched kernel-core kernel-modules kernel-modules-core kernel-modules-extra
 
-# Secure boot signing. kernel-blossomos' rpmbuild PE-signs vmlinuz itself,
-# but (with no real signing HSM/token present) pesign silently falls back to
-# Fedora's local self-test cert, which no one's shim trusts. Re-sign with
-# BlossomOS' own key here so the result verifies against the MOK enrolled via
-# /usr/share/blossomos/secureboot (see system_files) and iso's installer.
+# uname -r of whichever kernel was just installed
+KREL="$(rpm -q kernel-core --queryformat '%{VERSION}-%{RELEASE}.%{ARCH}')"
+
+# Secure boot signing, custom image only. kernel-blossomos' rpmbuild PE-signs
+# vmlinuz itself, but (with no real signing HSM/token present) pesign
+# silently falls back to Fedora's local self-test cert, which no one's shim
+# trusts. Re-sign with BlossomOS' own key here so the result verifies against
+# the MOK enrolled via /usr/share/blossomos/secureboot (see system_files) and
+# iso's installer. Universal Blue's kernel stays signed with their key, which
+# the installer enrolls too (and `adjust secureboot enroll-ublue` on systems
+# installed before). Out-of-tree kmods are signed with BlossomOS' key on every
+# image (see build_files/shared/sign-kmods.sh).
 mkdir -p /usr/share/blossomos/secureboot
 cp /ctx/secureboot.der /usr/share/blossomos/secureboot/blossomos-secureboot.der
-if [[ -f /run/secrets/SECUREBOOT_KEY ]]; then
-    dnf5 -y install sbsigntools
-    KREL="${BLOSSOM_KERNEL_VERSION}.x86_64"
-    sbsign --key /run/secrets/SECUREBOOT_KEY --cert /ctx/secureboot.crt \
-        --output "/usr/lib/modules/${KREL}/vmlinuz.signed" "/usr/lib/modules/${KREL}/vmlinuz"
-    mv "/usr/lib/modules/${KREL}/vmlinuz.signed" "/usr/lib/modules/${KREL}/vmlinuz"
-    dnf5 -y remove sbsigntools
-else
-    echo "WARNING: no secure boot signing key (secureboot.key) - vmlinuz keeps rpmbuild's untrusted test signature, secure boot will fail"
+if [[ "${KERNEL_FLAVOR}" == "blossomos" ]]; then
+    if [[ -f /run/secrets/SECUREBOOT_KEY ]]; then
+        dnf5 -y install sbsigntools
+        sbsign --key /run/secrets/SECUREBOOT_KEY --cert /ctx/secureboot.crt \
+            --output "/usr/lib/modules/${KREL}/vmlinuz.signed" "/usr/lib/modules/${KREL}/vmlinuz"
+        mv "/usr/lib/modules/${KREL}/vmlinuz.signed" "/usr/lib/modules/${KREL}/vmlinuz"
+        dnf5 -y remove sbsigntools
+    else
+        echo "WARNING: no secure boot signing key (secureboot.key) - vmlinuz keeps rpmbuild's untrusted test signature, secure boot will fail"
+    fi
 fi
 
+# Universal Blue's MOK, for `adjust secureboot enroll-ublue`. Kept in /usr,
+# which every deployment gets as built: a new file in /etc can miss an
+# installed system's /etc merge. /etc/pki/akmods/certs keeps a copy for akmods.
+curl -f "https://github.com/ublue-os/akmods/raw/refs/heads/main/certs/public_key.der" --retry 3 -Lo /usr/share/blossomos/secureboot/akmods-ublue.der
+openssl x509 -inform der -in /usr/share/blossomos/secureboot/akmods-ublue.der -noout
 mkdir -p /etc/pki/akmods/certs
-curl "https://github.com/ublue-os/akmods/raw/refs/heads/main/certs/public_key.der" --retry 3 -Lo /etc/pki/akmods/certs/akmods-ublue.der
+cp /usr/share/blossomos/secureboot/akmods-ublue.der /etc/pki/akmods/certs/akmods-ublue.der
 
 # /var is a fresh, empty tmpfs for this RUN step (Containerfile.in mounts
 # it that way), so /var/tmp doesn't have the usual world-writable sticky
@@ -81,7 +123,8 @@ chmod 1777 /var/tmp
 # xone (Xbox controller/wireless adapter) from ublue-os' own akmods COPR,
 # as an akmod (dkms-buildable source) instead of the precompiled kmod-xone
 # mounted from the akmods image, which is built against Fedora's stock
-# fc45-tagged kernel and can never match our kernel-uname-r.
+# fc45-tagged kernel and can never match the custom image's kernel-uname-r.
+# Same path for both kernels, so there's only one way these get built.
 #
 # akmod-* packages' own %post/%posttrans hooks always try (and, as root
 # inside a container build, always fail non-critically) to auto-build
@@ -89,7 +132,7 @@ chmod 1777 /var/tmp
 # though the package's files land fine, so this is always wrapped in
 # `|| true` and followed by an explicit akmods build below.
 copr_install_isolated "ublue-os/akmods" akmod-xone xone-kmod-common || true
-akmods --force --kernels "${BLOSSOM_KERNEL_VERSION}.x86_64" --kmod xone || true
+akmods --force --kernels "${KREL}" --kmod xone || true
 
 # v4l2loopback from RPM Fusion, same reasoning as xone above
 #
@@ -107,7 +150,7 @@ for repo in /etc/yum.repos.d/rpmfusion-free*.repo /usr/share/dnf5/repos.d/rpmfus
         sed -i 's@enabled=1@enabled=0@g' "$repo"
     fi
 done
-akmods --force --kernels "${BLOSSOM_KERNEL_VERSION}.x86_64" --kmod v4l2loopback || true
+akmods --force --kernels "${KREL}" --kmod v4l2loopback || true
 
 # OpenRazer from hardware:razer repo (not a COPR)
 dnf -y config-manager addrepo --overwrite --from-repofile=https://openrazer.github.io/hardware:razer.repo
@@ -116,7 +159,7 @@ sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
 
 # openrazer-kernel-modules-dkms' %posttrans hook builds against the running
 # container's kernel (the build host's, not ours) and fails. Files are
-# already on disk by then, so retarget the dkms build at our actual kernel.
-dkms autoinstall -k "${BLOSSOM_KERNEL_VERSION}.x86_64" || true
+# already on disk by then, so retarget the dkms build at the image's kernel.
+dkms autoinstall -k "${KREL}" || true
 
 echo "::endgroup::"

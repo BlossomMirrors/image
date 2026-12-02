@@ -5,42 +5,38 @@ TAG="${1:-latest}"
 VARIANT="${2:-generic}"
 
 if [[ "${TAG}" == "--help" || "${TAG}" == "-h" ]]; then
-    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy]"
+    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy|custom]"
     echo ""
     echo "Arguments:"
     echo "  main|latest|prerelease           Registry tag prefix (default: latest)"
-    echo "  generic|nvidia|nvidia-legacy     Hardware variant (default: generic)"
+    echo "  generic|nvidia|nvidia-legacy|custom"
+    echo "                                   Hardware variant (default: generic); custom is generic"
+    echo "                                   with the patched BlossomOS kernel (Apple T2 Macs)"
     echo ""
-    echo "Always builds both base and dx images. Resulting tags:"
+    echo "Resulting tags:"
     echo "  latest                 registry.blossomos.org/blossom/image-dev:latest"
-    echo "  latest                 registry.blossomos.org/blossom/image-dev:latest-dx"
     echo "  latest nvidia          registry.blossomos.org/blossom/image-dev:latest-nvidia"
-    echo "  latest nvidia          registry.blossomos.org/blossom/image-dev:latest-nvidia-dx"
     echo "  latest nvidia-legacy   registry.blossomos.org/blossom/image-dev:latest-nvidia-legacy"
-    echo "  latest nvidia-legacy   registry.blossomos.org/blossom/image-dev:latest-nvidia-legacy-dx"
+    echo "  latest custom          registry.blossomos.org/blossom/image-dev:latest-custom"
     echo "  main                   registry.blossomos.org/blossom/image:main"
-    echo "  main                   registry.blossomos.org/blossom/image:main-dx"
     echo "  main nvidia            registry.blossomos.org/blossom/image:main-nvidia"
-    echo "  main nvidia            registry.blossomos.org/blossom/image:main-nvidia-dx"
     echo "  main nvidia-legacy     registry.blossomos.org/blossom/image:main-nvidia-legacy"
-    echo "  main nvidia-legacy     registry.blossomos.org/blossom/image:main-nvidia-legacy-dx"
+    echo "  main custom            registry.blossomos.org/blossom/image:main-custom"
     echo "  prerelease             registry.blossomos.org/blossom/image:prerelease"
-    echo "  prerelease             registry.blossomos.org/blossom/image:prerelease-dx"
     echo "  prerelease nvidia      registry.blossomos.org/blossom/image:prerelease-nvidia"
-    echo "  prerelease nvidia      registry.blossomos.org/blossom/image:prerelease-nvidia-dx"
     echo "  prerelease nvidia-legacy registry.blossomos.org/blossom/image:prerelease-nvidia-legacy"
-    echo "  prerelease nvidia-legacy registry.blossomos.org/blossom/image:prerelease-nvidia-legacy-dx"
+    echo "  prerelease custom      registry.blossomos.org/blossom/image:prerelease-custom"
     exit 0
 fi
 
 if [[ "${TAG}" != "main" && "${TAG}" != "latest" && "${TAG}" != "prerelease" ]]; then
-    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy]"
+    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy|custom]"
     echo "Error: first argument must be 'main', 'latest', or 'prerelease' (got '${TAG}')"
     exit 1
 fi
-if [[ "${VARIANT}" != "generic" && "${VARIANT}" != "nvidia" && "${VARIANT}" != "nvidia-legacy" ]]; then
-    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy]"
-    echo "Error: second argument must be 'generic', 'nvidia', or 'nvidia-legacy' (got '${VARIANT}')"
+if [[ "${VARIANT}" != "generic" && "${VARIANT}" != "nvidia" && "${VARIANT}" != "nvidia-legacy" && "${VARIANT}" != "custom" ]]; then
+    echo "Usage: $0 [main|latest|prerelease] [generic|nvidia|nvidia-legacy|custom]"
+    echo "Error: second argument must be 'generic', 'nvidia', 'nvidia-legacy', or 'custom' (got '${VARIANT}')"
     exit 1
 fi
 
@@ -65,6 +61,9 @@ if [[ "${VARIANT}" == "nvidia" ]]; then
 elif [[ "${VARIANT}" == "nvidia-legacy" ]]; then
     FLAVOR="nvidia-legacy"
     VARIANT_SUFFIX="-nvidia-legacy"
+elif [[ "${VARIANT}" == "custom" ]]; then
+    FLAVOR="custom"
+    VARIANT_SUFFIX="-custom"
 else
     FLAVOR="main"
     VARIANT_SUFFIX=""
@@ -199,5 +198,4 @@ build_and_push() {
     # fi
 }
 
-build_and_push "blossomos"    ""
-build_and_push "blossomos-dx" "-dx"
+build_and_push "blossomos" ""

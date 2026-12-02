@@ -9,6 +9,8 @@ TITLE="BlossomOS"
 
 command -v kdialog &>/dev/null || exit 0
 [[ -r "$IMAGE_INFO" ]] || exit 0
+# The custom image (patched kernel for Macs) has no NVIDIA variants
+[[ "$(jq -r '."image-flavor"' "$IMAGE_INFO")" == "custom" ]] && exit 0
 
 locale="${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}"
 locale="${locale%%:*}"
@@ -120,11 +122,8 @@ booted_ref=$(image_ref "$booted_ref")
 
 repo="${booted_ref%:*}"
 tag="${booted_ref##*:}"
-dx=""
-if [[ "$tag" == *-dx ]]; then
-    dx="-dx"
-    tag="${tag%-dx}"
-fi
+# -dx images are retired, so a switch lands on the plain image
+tag="${tag%-dx}"
 tag="${tag%-nvidia-legacy}"
 tag="${tag%-nvidia}"
 case "$wanted" in
@@ -132,7 +131,7 @@ nvidia) suffix="-nvidia" ;;
 nvidia-legacy) suffix="-nvidia-legacy" ;;
 *) suffix="" ;;
 esac
-target_ref="${repo}:${tag}${suffix}${dx}"
+target_ref="${repo}:${tag}${suffix}"
 
 pending_ref=$(image_ref "$(jq -r '.deployments[0]."container-image-reference" // empty' <<<"$status")")
 [[ "$pending_ref" == "$target_ref" ]] && exit 0

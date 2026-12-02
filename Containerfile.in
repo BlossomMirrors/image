@@ -44,11 +44,12 @@ ARG FEDORA_MAJOR_VERSION=""
 ARG IMAGE_NAME="blossomos"
 ARG IMAGE_VENDOR="blossomos"
 ARG KERNEL=""
+# /* ublue (Universal Blue kernel) or blossomos (patched, custom image only) */
+ARG KERNEL_FLAVOR="ublue"
 ARG SHA_HEAD_SHORT="dedbeef"
 ARG UBLUE_IMAGE_TAG="latest"
 ARG PUBLISHED_TAG=""
 ARG VERSION=""
-ARG IMAGE_FLAVOR=""
 ARG IMAGE_REF=""
 ARG BLOSSOM_REPO_URL="https://repo.blossomos.org/rpm/"
 
@@ -184,7 +185,6 @@ RUN --mount=type=tmpfs,dst=/boot \
     --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     /ctx/build_files/base/04-blossomos.sh && \
-    { [[ "${IMAGE_FLAVOR}" != "dx" ]] || /ctx/build_files/base/05-blossomos-dx.sh; } && \
     dnf5 -y distro-sync --disablerepo='*' --enablerepo=fedora --enablerepo=updates zstd libzstd && \
     printf 'zstd check\n' | zstd -q -c > /dev/null
 

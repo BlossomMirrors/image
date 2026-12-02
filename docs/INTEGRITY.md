@@ -50,8 +50,7 @@ Flatpak instead, or turn integrity mode off.
   keep working.
 - **Origin migration** (`blossomos-signed-origin.timer`): moves installs from
   `ostree-unverified-registry:` to `ostree-image-signed:` once a classic
-  signature is available for their image. `adjust devmode toggle` switches
-  with enforcement too.
+  signature is available for their image.
 - **Installer** (ISO repository): verifies the signature of the digest it
   actually installed, aborts the install otherwise, and sets up the signed
   origin.

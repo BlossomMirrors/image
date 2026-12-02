@@ -200,6 +200,17 @@ git-credential-libsecret
 
 # Virtualization / Containers
 moby-engine
+edk2-ovmf
+libvirt
+libvirt-nss
+qemu-char-spice
+qemu-device-display-virtio-gpu
+qemu-device-display-virtio-vga
+qemu-device-usb-redirect
+qemu-img
+qemu-kvm
+virt-manager
+virt-viewer
 
 # Web / Media Apps
 filelight
