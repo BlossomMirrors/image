@@ -152,7 +152,16 @@ build_and_push() {
             ostree admin os-init --sysroot=/work/sr default >/dev/null
             ostree container image deploy --sysroot /work/sr --stateroot default \
                 --imgref "ostree-unverified-registry:'"${REMOTE_DIGEST_REF}"'" >&2
-            composefs-info measure-file /work/sr/ostree/deploy/default/deploy/*.0/.ostree.cfs')"
+            # Only sealed machines (fs-verity enforced) measure the composefs
+            # image, and theirs carries the fs-verity digest of every file.
+            # ostree only adds those at deploy time with ex-integrity.fsverity
+            # on, which this file system cannot take, so write the image again
+            # with checkout --composefs, which always adds them.
+            deploy=$(echo /work/sr/ostree/deploy/default/deploy/*.0)
+            commit=$(basename "${deploy}" .0)
+            cd /work/sr/ostree/repo/tmp
+            ostree --repo=/work/sr/ostree/repo checkout --composefs "${commit}" sealed.cfs
+            composefs-info measure-file sealed.cfs')"
     rm -rf "${CFS_DIR}"
     if [[ ! "${COMPOSEFS_DIGEST}" =~ ^[0-9a-f]{64}$ ]]; then
         echo "ERROR: could not compute the composefs digest (got '${COMPOSEFS_DIGEST}')" >&2
