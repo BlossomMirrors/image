@@ -23,11 +23,8 @@ install() {
         "$systemdsystemunitdir/blossomos-integrity-measure.service"
     $SYSTEMCTL -q --root "$initdir" add-wants initrd.target blossomos-integrity-measure.service
 
-    # Seals ostree objects with fs-verity before composefs verity mode needs them
-    inst_multiple find xargs mount sync
-    inst_multiple -o fsverity lsattr
-    inst_script "$moddir/blossomos-verity-seal.sh" /usr/libexec/blossomos-verity-seal
-    inst_simple "$moddir/blossomos-verity-seal.service" \
-        "$systemdsystemunitdir/blossomos-verity-seal.service"
-    $SYSTEMCTL -q --root "$initdir" add-wants initrd.target blossomos-verity-seal.service
+    # enforce_verity: checks, repairs and test-mounts fs-verity of the
+    # deployment before composefs is made to require it
+    inst_multiple find head mount mv umount sync wc xargs
+    inst_multiple -o fsverity mount.composefs
 }

@@ -22,4 +22,9 @@ systemctl enable blossomos-signed-origin.timer
 # the ISO) refuses to boot layered deployments, so lock layering instead.
 systemctl enable blossomos-integrity-lock-layering.service
 
+# Clears the marker the initramfs leaves before a boot that enforces fs-verity
+# (blossomos-integrity enable-verity); without it every such boot would count
+# as failed and turn fs-verity off again.
+systemctl enable blossomos-verity-confirm.service
+
 echo "::endgroup::"

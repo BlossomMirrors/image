@@ -13,6 +13,9 @@ Subcommands:
   lock-layering true|false    forbid/allow rpm-ostree layering (integrity mode)
   enable-verity               seal /usr: fs-verity on every ostree object, so
                               the initramfs can make composefs require it
+  disable-verity              stop requiring fs-verity from the next boot on
+  confirm-verity              mark a boot with fs-verity enforced as good
+                              (blossomos-verity-confirm.service)
   attest --nonce HEX --out D  TPM quote plus event logs for a remote verifier
   activate --credential F     TPM2_ActivateCredential for the attestation key
 see docs/INTEGRITY.md in the image repository for what a verifier checks. The ISO's
@@ -414,6 +417,7 @@ def collect(online=False):
         reasons.append("boot-not-measured")
     if report["integrity_mode"] and initrd.get("GATE") != "pass":
         reasons.append("boot-gate-not-passed")
+    report["verity"] = {**verity_state(), "enforced": initrd.get("VERITY") == "enforced"}
     report["trusted"] = not reasons
     report["reasons"] = reasons
     return report
@@ -430,6 +434,9 @@ def cmd_check(args):
         print(f"TPM:            {report['tpm']}")
         print(f"/usr:           unlocked={report['usr']['unlocked']} overlay={report['usr']['overlay']}")
         print(f"Integrity mode: {report['integrity_mode']}")
+        v = report["verity"]
+        print(f"fs-verity:      enabled={v['enabled']} enforced={v['enforced']}"
+              + (f" (turned off: {v['failed']})" if v["failed"] else ""))
         print(f"Trusted:        {report['trusted']}")
         for r in report["reasons"]:
             print(f"  - {r}")
@@ -547,6 +554,70 @@ def cmd_lock_layering(args):
 OSTREE_REPO = "/sysroot/ostree/repo"
 OSTREE_DEPLOY = "/sysroot/ostree/deploy"
 VERITY_STAMP = f"{OSTREE_REPO}/blossomos-verity"
+# The initramfs writes VERITY_PENDING before every boot that enforces
+# fs-verity; confirm-verity removes it once the boot came up. Finding it on the
+# next boot, the initramfs turns verity off and records why in VERITY_FAILED.
+VERITY_PENDING = f"{OSTREE_REPO}/blossomos-verity-pending"
+VERITY_FAILED = f"{OSTREE_REPO}/blossomos-verity-failed"
+VERITY_CHECKED = f"{OSTREE_REPO}/blossomos-verity-checked"
+# What a boot reads first; the test mount must be able to read all of them
+VERITY_PROBE_FILES = ("usr/lib/systemd/systemd", "usr/lib64/ld-linux-x86-64.so.2",
+                      "usr/lib64/libc.so.6", "usr/bin/bash")
+
+
+def _sysroot_sh(script):
+    """Run script with /sysroot writable, in a private mount namespace so it
+    stays read-only for everything else."""
+    subprocess.run(["unshare", "-m", "sh", "-c",
+                    f"set -e; mount -o remount,rw /sysroot; {script}"], check=True)
+
+
+def _read_text(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def verity_state():
+    return {
+        "enabled": os.path.exists(VERITY_STAMP),
+        "pending": _read_text(VERITY_PENDING),
+        "failed": _read_text(VERITY_FAILED),
+    }
+
+
+def _deployments():
+    return [os.path.join(OSTREE_DEPLOY, osname, "deploy", d)
+            for osname in os.listdir(OSTREE_DEPLOY)
+            for d in os.listdir(os.path.join(OSTREE_DEPLOY, osname, "deploy"))
+            if os.path.exists(os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs"))]
+
+
+def _verity_mount_test(deploy):
+    """Mount the deployment's composefs image the way ostree-prepare-root does
+    with fs-verity required, and read what a boot reads first. None when it
+    works, otherwise what failed."""
+    image = os.path.join(deploy, ".ostree.cfs")
+    missing = subprocess.run(["composefs-info", f"--basedir={OSTREE_REPO}/objects",
+                              "missing-objects", image], capture_output=True, text=True)
+    if missing.returncode != 0:
+        return f"composefs-info failed: {missing.stderr.strip()}"
+    if missing.stdout.strip():
+        return f"object {missing.stdout.split()[0]} is missing from the repository"
+    with tempfile.TemporaryDirectory(prefix="blossomos-verity-") as mnt:
+        files = " ".join(f'"$m/{f}"' for f in VERITY_PROBE_FILES)
+        script = (
+            f'm="{mnt}"; mount.composefs -o ro,verity,basedir={OSTREE_REPO}/objects "{image}" "$m"; '
+            f'rc=0; n=0; for f in {files}; do [ -e "$f" ] || continue; n=$((n+1)); '
+            'head -c 4096 "$f" >/dev/null || { echo "unreadable: ${f#$m}" >&2; rc=1; }; done; '
+            'umount "$m"; [ "$n" -gt 0 ] || { echo "nothing to read" >&2; rc=1; }; exit $rc'
+        )
+        r = subprocess.run(["unshare", "-m", "sh", "-c", script], capture_output=True, text=True)
+    if r.returncode != 0:
+        return r.stderr.strip() or "test mount with fs-verity required failed"
+    return None
 
 
 def _fs_type(path):
@@ -597,6 +668,10 @@ def cmd_enable_verity(args):
         result["sealed"] = True
         say("fs-verity is already enabled for /usr.")
         return 0, result
+    failed = _read_text(VERITY_FAILED)
+    if failed:
+        result["previous_failure"] = failed
+        say(f"fs-verity was turned off after a failed boot ({failed}). Trying again.")
     supported, fs = _verity_supported(OSTREE_REPO)
     result["filesystem"] = fs
     if not supported:
@@ -615,20 +690,53 @@ def cmd_enable_verity(args):
     objects = []
     for root, _dirs, files in os.walk(f"{OSTREE_REPO}/objects"):
         objects.extend(os.path.join(root, f) for f in files if f.endswith(".file"))
-    images = [os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs")
-              for osname in os.listdir(OSTREE_DEPLOY)
-              for d in os.listdir(os.path.join(OSTREE_DEPLOY, osname, "deploy"))
-              if os.path.exists(os.path.join(OSTREE_DEPLOY, osname, "deploy", d, ".ostree.cfs"))]
+    deployments = _deployments()
+    images = [os.path.join(d, ".ostree.cfs") for d in deployments]
     missing = _missing_verity(objects + images)
     result.update({"objects": len(objects), "images": len(images), "missing": len(missing)})
     if missing:
         log(f"{len(missing)} files still lack fs-verity, e.g. {missing[0]}; not sealing")
         return 2, result
-    subprocess.run(["unshare", "-m", "sh", "-c",
-                    f"mount -o remount,rw /sysroot && echo sealed > {VERITY_STAMP}"], check=True)
+    # Every deployment has to boot with verity required, the rollback too
+    for deploy in deployments:
+        problem = _verity_mount_test(deploy)
+        if problem:
+            result["error"] = "verity-test-failed"
+            result["deployment"] = os.path.basename(deploy)
+            log(f"{os.path.basename(deploy)} doesn't read with fs-verity required: {problem}; not sealing")
+            return 2, result
+    _sysroot_sh(f"rm -f {VERITY_PENDING} {VERITY_FAILED} {VERITY_CHECKED}; echo sealed > {VERITY_STAMP}; sync")
     result["sealed"] = True
-    say("/usr is sealed with fs-verity from the next boot on.")
+    say("/usr is sealed with fs-verity from the next boot on. Should a boot with "
+        "fs-verity fail, the one after it turns it off again by itself.")
     return 0, result
+
+
+def cmd_disable_verity(args):
+    """Stop requiring fs-verity from the next boot on. The objects keep their
+    fs-verity (it can't be removed), which is harmless."""
+    require_root()
+    state = verity_state()
+    if not state["enabled"] and not state["pending"]:
+        say("fs-verity is not enabled for /usr.")
+        return 0, {"changed": False}
+    _sysroot_sh(f"rm -f {VERITY_STAMP} {VERITY_PENDING} {VERITY_CHECKED}; sync")
+    say("/usr no longer requires fs-verity from the next boot on.")
+    return 0, {"changed": True}
+
+
+def cmd_confirm_verity(args):
+    """This boot came up: drop the marker the initramfs left before enforcing
+    fs-verity, so the next boot enforces it again."""
+    require_root()
+    state = verity_state()
+    if state["failed"]:
+        log(f"fs-verity was turned off: {state['failed']}. "
+            "Run 'blossomos-integrity enable-verity' to try again.")
+    if not state["pending"]:
+        return 0, {"confirmed": False}
+    _sysroot_sh(f"rm -f {VERITY_PENDING}; sync")
+    return 0, {"confirmed": True, "deployment": state["pending"]}
 
 
 def tpm2(*argv, **kw):
@@ -735,6 +843,12 @@ def main():
     s = sub.add_parser("enable-verity", parents=[common],
                        help="seal /usr with fs-verity from the next boot on")
     s.set_defaults(func=cmd_enable_verity)
+    s = sub.add_parser("disable-verity", parents=[common],
+                       help="stop requiring fs-verity from the next boot on")
+    s.set_defaults(func=cmd_disable_verity)
+    s = sub.add_parser("confirm-verity", parents=[common],
+                       help="mark this boot with fs-verity enforced as good")
+    s.set_defaults(func=cmd_confirm_verity)
     s = sub.add_parser("attest", parents=[common], help="TPM quote and event logs for a remote verifier")
     s.add_argument("--nonce", required=True, help="verifier-chosen hex nonce")
     s.add_argument("--out", required=True)

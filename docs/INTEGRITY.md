@@ -61,17 +61,10 @@ Flatpak instead, or turn integrity mode off.
   integrity mode. systemd-pcrextend only measures by itself on UKI boots, so
   the module sets `SYSTEMD_FORCE_MEASURE=1` under shim + GRUB; without it
   PCR 15 stayed empty and no `tpm2-measure.log` was written.
-- **fs-verity repair** (`blossomos-verity-seal.service`, same initramfs
-  module): runs after the measurement and before `ostree-prepare-root`. When
-  composefs is about to require fs-verity (set by the measure step once the
-  device is sealed, or by hand in `prepare-root.conf` or with
-  `ostree.prepare-root.composefs=`), it enables fs-verity on every ostree
-  object and composefs image that still lacks it, and makes sure
-  `ex-integrity.fsverity` is set in the repository. Without it, a single
-  object without fs-verity (for example one pulled by an update that didn't
-  seal it) makes that file under `/usr` unreadable (`EIO`), and the boot
-  fails right after switch-root at `/sbin/init`. A boot that has to repair
-  many objects takes a few minutes.
+- **fs-verity enforcement** (same initramfs module, see *Sealed /usr*
+  below): decides per boot whether composefs requires fs-verity, repairs
+  missing fs-verity first and falls back to booting without it rather than
+  leaving `/usr` unreadable.
 - **Reference values** (`build_files/shared/integrity-manifest.py`): attached
   to every digest as a cosign attestation of type
   `https://blossomos.org/integrity/v1`.
@@ -174,15 +167,50 @@ The licensing service implements this procedure (licensing repository,
 `blossomos-integrity enable-verity` turns on fs-verity for every ostree
 object and composefs image (`ostree admin post-copy`), makes ostree add it to
 new objects (`ex-integrity.fsverity`), checks that nothing was missed and
-only then writes `/sysroot/ostree/repo/blossomos-verity`. On the next boot
-the initramfs sees that stamp and a composefs image that really carries
-fs-verity, and for that boot writes `/etc/ostree/prepare-root.conf` in the
-initramfs with `[composefs] enabled = verity`: ostree-prepare-root then
+test-mounts every deployment with fs-verity required, and only then writes
+`/sysroot/ostree/repo/blossomos-verity`. On each boot after that, the
+initramfs writes `/etc/ostree/prepare-root.conf` in the initramfs with
+`[composefs] enabled = verity` for that boot: ostree-prepare-root then
 refuses any `/usr` file whose content doesn't match the composefs image, and
 the composefs image itself can't be changed. Its digest is measured into
 PCR 15 and is part of the image's signed reference values (build.sh computes
 it by deploying the pushed digest), so the whole of `/usr` is tied to the
 signed image.
+
+One object without fs-verity is enough to make its file under `/usr`
+unreadable (`EIO`) and the boot dies right after switch-root, at
+`/sbin/init`. So the initramfs only requires fs-verity when it's safe, and
+otherwise boots without it (`verity:off`, which a remote verifier rejects,
+but the machine comes up):
+
+1. Every object the deployment's composefs image references must exist
+   (`composefs-info missing-objects`). Objects without fs-verity, for
+   example ones an update wrote without it, get it now
+   (`fsverity enable`; a boot with many of them takes a few minutes), and
+   `ex-integrity.fsverity` is set again if it went missing.
+2. The composefs image is test-mounted with fs-verity required and the files
+   a boot reads first (systemd, the dynamic loader, libc, bash) must read.
+3. Before handing over it writes `blossomos-verity-pending`.
+   `blossomos-verity-confirm.service` removes it once `multi-user.target` is
+   reached. If the next boot still finds it, the enforcing boot never came
+   up: the initramfs removes the stamp, records why in
+   `blossomos-verity-failed` and boots without fs-verity. A machine that
+   fails to boot with fs-verity therefore recovers by being switched on
+   again; `blossomos-integrity check` shows `turned off: ...` until
+   `enable-verity` is run again. An enforcing boot that is interrupted
+   before `multi-user.target` (power loss) turns it off too.
+4. A boot the integrity gate refuses never enforces fs-verity, so its
+   poweroff doesn't count as a failed verity boot.
+
+`blossomos-integrity disable-verity` stops requiring fs-verity from the next
+boot on. Without a bootable system, deleting
+`/sysroot/ostree/repo/blossomos-verity` from a rescue shell does the same.
+The objects keep their fs-verity either way; that can't be undone and is
+harmless.
+
+If fs-verity is required some other way (by hand in `prepare-root.conf` or
+with `ostree.prepare-root.composefs=` on the kernel command line), the
+initramfs still repairs missing fs-verity (step 1), but can't fall back.
 
 This is per device and never part of the boot gate: a machine without the
 stamp (not migrated, or on a file system without fs-verity such as ext4

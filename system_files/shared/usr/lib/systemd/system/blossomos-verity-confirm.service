@@ -1,0 +1,14 @@
+[Unit]
+Description=BlossomOS: confirm that a boot with fs-verity enforced came up
+Documentation=https://dev.blossomos.org/blossom/os/core/image/-/blob/release/docs/INTEGRITY.md
+# The initramfs leaves this behind before enforcing fs-verity. Should the boot
+# never get here, the next one finds it and turns fs-verity off again.
+ConditionPathExists=/sysroot/ostree/repo/blossomos-verity-pending
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/blossomos-integrity confirm-verity
+
+[Install]
+WantedBy=multi-user.target
