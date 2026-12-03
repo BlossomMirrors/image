@@ -153,7 +153,7 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/03-fetch.sh && \
     /ctx/build_files/base/04-nvidia-legacy.sh && \
-    /ctx/build_files/shared/sign-kmods.sh
+    ALLOW_BLOSSOMOS_SIGNED_KMODS=1 /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos-nvidia-legacy:stable with ZFS */
@@ -175,7 +175,7 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/03-fetch.sh && \
     /ctx/build_files/base/04-nvidia-legacy.sh && \
     /ctx/build_files/base/zfs.sh && \
-    /ctx/build_files/shared/sign-kmods.sh
+    ALLOW_BLOSSOMOS_SIGNED_KMODS=1 /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* BlossomOS RPM packages and Flatpak remote */

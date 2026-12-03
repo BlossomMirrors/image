@@ -4,29 +4,31 @@ echo "::group:: ===$(basename "$0")==="
 
 set -eoux pipefail
 
-# Sign every out-of-tree kernel module with BlossomOS' secure boot key.
+# Make every out-of-tree kernel module verify under secure boot lockdown.
 #
-# akmods (xone, v4l2loopback, nvidia) has no signing key in the build
-# container, so it leaves its modules unsigned. dkms (openrazer) signs with a
-# throwaway key it generates on the spot. The precompiled kmods from the
-# ublue-os akmods images (zfs) carry ublue's key. None of those verify under
-# secure boot lockdown ("Loading of unsigned module is rejected" / "Key was
-# rejected by service"), so re-sign all of them with the key whose cert is
-# enrolled as a MOK via /usr/share/blossomos/secureboot.
+# On the ublue kernel (every image but custom) the kmods are Universal Blue's
+# precompiled ones, already signed with their key, the MOK their kernel is
+# signed with too. They keep that signature: Easy Anti-Cheat v2 (Fortnite)
+# accepts distribution-signed modules only, like on Bazzite, so a module
+# signed by a key of ours could get the machine refused. Anything else there
+# fails the build, unless ALLOW_BLOSSOMOS_SIGNED_KMODS=1 (nvidia-legacy:
+# Universal Blue has no precompiled 580 kmod), which signs it with
+# BlossomOS' key.
+#
+# On the custom image's kernel the kmods are built here (akmods leaves them
+# unsigned, dkms signs with a throwaway key), so all of them are signed with
+# the key whose cert is enrolled as a MOK via /usr/share/blossomos/secureboot.
 #
 # Must run in the same RUN step as, and after, whatever built the modules,
-# with the SECUREBOOT_KEY secret mounted.
+# with the SECUREBOOT_KEY secret mounted when something needs our signature.
 
 KREL="$(rpm -q kernel-core --queryformat '%{VERSION}-%{RELEASE}.%{ARCH}')"
 SIGN_FILE="/usr/src/kernels/${KREL}/scripts/sign-file"
 SIGN_HASH="$(sed -n 's/^CONFIG_MODULE_SIG_HASH="\(.*\)"$/\1/p' "/usr/lib/modules/${KREL}/config")"
 SIG_MAGIC=$'~Module signature appended~\n'
-
-if [[ ! -f /run/secrets/SECUREBOOT_KEY ]]; then
-    echo "WARNING: no secure boot signing key (secureboot.key) - out-of-tree kernel modules stay unsigned, secure boot will reject them"
-    echo "::endgroup::"
-    exit 0
-fi
+KERNEL_FLAVOR="${KERNEL_FLAVOR:-ublue}"
+# Serial of Universal Blue's kmod signing cert, as modinfo prints sig_key
+UBLUE_SERIAL="$(openssl x509 -inform der -in /usr/share/blossomos/secureboot/akmods-ublue.der -noout -serial | cut -d= -f2)"
 
 # Drop an existing appended signature, so the module ends up with exactly
 # one: ours. Trailer layout is <sig><struct module_signature (12 bytes, sig
@@ -39,20 +41,32 @@ strip_module_sig() {
     truncate -s "$((size - siglen - 12 - 28))" "${ko}"
 }
 
+sign_failed=0
 while IFS= read -r -d '' mod; do
     case "${mod}" in
-    *.ko.xz)
-        xz -d "${mod}"
-        ko="${mod%.xz}"
-        ;;
-    *.ko)
-        ko="${mod}"
-        ;;
-    *)
-        continue
-        ;;
+    *.ko.xz) ko="${mod%.xz}" ;;
+    *.ko) ko="${mod}" ;;
+    *) continue ;;
     esac
 
+    if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
+        if [[ "$(modinfo -F sig_key "${mod}" | tr -d ':')" == "${UBLUE_SERIAL}" ]]; then
+            echo "Keeping Universal Blue's signature: ${mod}"
+            continue
+        fi
+        if [[ "${ALLOW_BLOSSOMOS_SIGNED_KMODS:-0}" != "1" ]]; then
+            echo "Error: ${mod} is not signed by Universal Blue; Easy Anti-Cheat v2 could refuse this image"
+            sign_failed=1
+            continue
+        fi
+    fi
+
+    if [[ ! -f /run/secrets/SECUREBOOT_KEY ]]; then
+        echo "WARNING: no secure boot signing key (secureboot.key) - ${mod} stays unsigned, secure boot will reject it"
+        continue
+    fi
+
+    [[ "${mod}" == *.ko.xz ]] && xz -d "${mod}"
     strip_module_sig "${ko}"
     "${SIGN_FILE}" "${SIGN_HASH}" /run/secrets/SECUREBOOT_KEY /ctx/secureboot.der "${ko}"
 
@@ -66,6 +80,8 @@ while IFS= read -r -d '' mod; do
         { echo "Error: ${mod} did not end up signed by BlossomOS Secure Boot"; exit 1; }
 done < <(find "/usr/lib/modules/${KREL}/extra" "/usr/lib/modules/${KREL}/updates" \
     -name '*.ko*' -print0 2>/dev/null)
+
+[[ "${sign_failed}" == "0" ]] || exit 1
 
 depmod -a "${KREL}"
 

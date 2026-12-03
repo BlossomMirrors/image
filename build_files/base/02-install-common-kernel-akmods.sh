@@ -88,8 +88,9 @@ KREL="$(rpm -q kernel-core --queryformat '%{VERSION}-%{RELEASE}.%{ARCH}')"
 # the MOK enrolled via /usr/share/blossomos/secureboot (see system_files) and
 # iso's installer. Universal Blue's kernel stays signed with their key, which
 # the installer enrolls too (and `adjust secureboot enroll-ublue` on systems
-# installed before). Out-of-tree kmods are signed with BlossomOS' key on every
-# image (see build_files/shared/sign-kmods.sh).
+# installed before). Out-of-tree kmods are Universal Blue's, signed with their
+# key, everywhere but the custom image and nvidia-legacy, where they're signed
+# with BlossomOS' key (see build_files/shared/sign-kmods.sh).
 mkdir -p /usr/share/blossomos/secureboot
 cp /ctx/secureboot.der /usr/share/blossomos/secureboot/blossomos-secureboot.der
 if [[ "${KERNEL_FLAVOR}" == "blossomos" ]]; then
@@ -112,54 +113,88 @@ openssl x509 -inform der -in /usr/share/blossomos/secureboot/akmods-ublue.der -n
 mkdir -p /etc/pki/akmods/certs
 cp /usr/share/blossomos/secureboot/akmods-ublue.der /etc/pki/akmods/certs/akmods-ublue.der
 
-# /var is a fresh, empty tmpfs for this RUN step (Containerfile.in mounts
-# it that way), so /var/tmp doesn't have the usual world-writable sticky
-# bit yet. akmods drops privileges to the akmods user via runuser to run
-# rpmbuild, which needs to write there; without this every akmods build
-# below fails with "Permission denied" writing to /var/tmp.
-mkdir -p /var/tmp
-chmod 1777 /var/tmp
-
-# xone (Xbox controller/wireless adapter) from ublue-os' own akmods COPR,
-# as an akmod (dkms-buildable source) instead of the precompiled kmod-xone
-# mounted from the akmods image, which is built against Fedora's stock
-# fc45-tagged kernel and can never match the custom image's kernel-uname-r.
-# Same path for both kernels, so there's only one way these get built.
+# Out-of-tree kernel modules.
 #
-# akmod-* packages' own %post/%posttrans hooks always try (and, as root
-# inside a container build, always fail non-critically) to auto-build
-# immediately on install; dnf5 reports that as a failed transaction even
-# though the package's files land fine, so this is always wrapped in
-# `|| true` and followed by an explicit akmods build below.
-copr_install_isolated "ublue-os/akmods" akmod-xone xone-kmod-common || true
-akmods --force --kernels "${KREL}" --kmod xone || true
-
-# v4l2loopback from RPM Fusion, same reasoning as xone above
+# ublue: Universal Blue's precompiled kmods from the akmods image, the way
+# Bazzite gets them. They are built for exactly this kernel and already signed
+# with Universal Blue's key, so every module this image loads is signed by the
+# same MOK as the kernel, nothing by a key of our own. Easy Anti-Cheat v2
+# (Fortnite) wants distribution-signed modules only; sign-kmods.sh checks it.
+# OpenRazer only comes along once Universal Blue builds it for this kernel
+# flavor (as of Fedora 45 only for ogc).
 #
-# Fetched with curl (not `dnf install <url>`) so a corrupted/truncated
-# transfer is retried instead of landing straight in the persistent
-# /var/cache/libdnf5 cache mount, where a bad file would keep failing
-# every subsequent build until manually evicted.
-curl "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
-    --retry 3 -Lo /tmp/rpmfusion-free-release.rpm
-dnf5 install -y /tmp/rpmfusion-free-release.rpm
-rm -f /tmp/rpmfusion-free-release.rpm
-dnf -y install akmod-v4l2loopback || true
-for repo in /etc/yum.repos.d/rpmfusion-free*.repo /usr/share/dnf5/repos.d/rpmfusion-free*.repo; do
-    if [[ -f "$repo" ]]; then
-        sed -i 's@enabled=1@enabled=0@g' "$repo"
+# blossomos: our patched kernel has no precompiled kmods, so build them here
+# and let sign-kmods.sh sign them with BlossomOS' key.
+if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
+    shopt -s nullglob
+    KMOD_RPMS=(
+        /tmp/rpms/common/xone-kmod-common-*.rpm
+        /tmp/rpms/kmods/kmod-xone-*.rpm
+        /tmp/rpms/common/v4l2loopback-*.rpm
+        /tmp/rpms/kmods/kmod-v4l2loopback-*.rpm
+        /tmp/rpms/common/openrazer-kmod-common-*.rpm
+        /tmp/rpms/kmods/kmod-openrazer-*.rpm
+    )
+    shopt -u nullglob
+    for kmod in xone v4l2loopback; do
+        printf '%s\n' "${KMOD_RPMS[@]}" | grep -q "/kmod-${kmod}-${KREL}-" ||
+            { echo "ERROR: Universal Blue's akmods image has no kmod-${kmod} for ${KREL}" >&2; exit 1; }
+    done
+    dnf5 -y install "${KMOD_RPMS[@]}"
+    if printf '%s\n' "${KMOD_RPMS[@]}" | grep -q "/kmod-openrazer-"; then
+        dnf -y config-manager addrepo --overwrite --from-repofile=https://openrazer.github.io/hardware:razer.repo
+        dnf -y install --exclude=openrazer-kernel-modules-dkms openrazer-daemon
+        sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
     fi
-done
-akmods --force --kernels "${KREL}" --kmod v4l2loopback || true
+else
+    # /var is a fresh, empty tmpfs for this RUN step (Containerfile.in mounts
+    # it that way), so /var/tmp doesn't have the usual world-writable sticky
+    # bit yet. akmods drops privileges to the akmods user via runuser to run
+    # rpmbuild, which needs to write there; without this every akmods build
+    # below fails with "Permission denied" writing to /var/tmp.
+    mkdir -p /var/tmp
+    chmod 1777 /var/tmp
 
-# OpenRazer from hardware:razer repo (not a COPR)
-dnf -y config-manager addrepo --overwrite --from-repofile=https://openrazer.github.io/hardware:razer.repo
-dnf -y install openrazer-daemon || true
-sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
+    # xone (Xbox controller/wireless adapter) from ublue-os' own akmods COPR,
+    # as an akmod (dkms-buildable source) instead of the precompiled kmod-xone
+    # mounted from the akmods image, which is built against Fedora's stock
+    # fc45-tagged kernel and can never match the custom image's kernel-uname-r.
+    #
+    # akmod-* packages' own %post/%posttrans hooks always try (and, as root
+    # inside a container build, always fail non-critically) to auto-build
+    # immediately on install; dnf5 reports that as a failed transaction even
+    # though the package's files land fine, so this is always wrapped in
+    # `|| true` and followed by an explicit akmods build below.
+    copr_install_isolated "ublue-os/akmods" akmod-xone xone-kmod-common || true
+    akmods --force --kernels "${KREL}" --kmod xone || true
 
-# openrazer-kernel-modules-dkms' %posttrans hook builds against the running
-# container's kernel (the build host's, not ours) and fails. Files are
-# already on disk by then, so retarget the dkms build at the image's kernel.
-dkms autoinstall -k "${KREL}" || true
+    # v4l2loopback from RPM Fusion, same reasoning as xone above
+    #
+    # Fetched with curl (not `dnf install <url>`) so a corrupted/truncated
+    # transfer is retried instead of landing straight in the persistent
+    # /var/cache/libdnf5 cache mount, where a bad file would keep failing
+    # every subsequent build until manually evicted.
+    curl "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
+        --retry 3 -Lo /tmp/rpmfusion-free-release.rpm
+    dnf5 install -y /tmp/rpmfusion-free-release.rpm
+    rm -f /tmp/rpmfusion-free-release.rpm
+    dnf -y install akmod-v4l2loopback || true
+    for repo in /etc/yum.repos.d/rpmfusion-free*.repo /usr/share/dnf5/repos.d/rpmfusion-free*.repo; do
+        if [[ -f "$repo" ]]; then
+            sed -i 's@enabled=1@enabled=0@g' "$repo"
+        fi
+    done
+    akmods --force --kernels "${KREL}" --kmod v4l2loopback || true
+
+    # OpenRazer from hardware:razer repo (not a COPR)
+    dnf -y config-manager addrepo --overwrite --from-repofile=https://openrazer.github.io/hardware:razer.repo
+    dnf -y install openrazer-daemon || true
+    sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
+
+    # openrazer-kernel-modules-dkms' %posttrans hook builds against the running
+    # container's kernel (the build host's, not ours) and fails. Files are
+    # already on disk by then, so retarget the dkms build at the image's kernel.
+    dkms autoinstall -k "${KREL}" || true
+fi
 
 echo "::endgroup::"

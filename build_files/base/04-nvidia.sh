@@ -10,33 +10,44 @@ source /ctx/build_files/shared/copr-helpers.sh
 # Not available for Fedora 45 yet
 dnf config-manager setopt excludepkgs=golang-github-nvidia-container-toolkit
 
-# BlossomOS builds the nvidia-open kmod itself instead of relying on
-# ublue-os/akmods' bundled nvidia-install.sh: its precompiled kmod-nvidia
-# is built against Fedora's stock fc45-tagged kernel and hard-requires a
-# kernel-uname-r our kernel-core doesn't provide, which fails the install
-# outright. ublue-os-nvidia-addons (repo files, nvidia CDI service,
-# SELinux policy) is still pulled from their akmods-nvidia-open image
-# since none of that is kernel-version sensitive.
+# ublue-os-nvidia-addons (repo files, nvidia CDI service, SELinux policy)
+# from Universal Blue's akmods-nvidia-open image, none of it is
+# kernel-version sensitive.
 dnf5 -y install /tmp/rpms/nvidia/ublue-os/ublue-os-nvidia-addons-*.rpm
 
 dnf5 config-manager setopt fedora-nvidia*.enabled=1 nvidia-container-toolkit.enabled=1
 
-# Pin an exact NVR so the akmod and the userspace driver below resolve to
-# the same release even if negativo17 publishes a new build mid-transaction.
-DRIVER_VERSION="$(dnf5 info akmod-nvidia | grep -E '^Version|^Release' | awk '{print $3}' | xargs | sed 's/ /-/')"
-# akmod-nvidia's own %post always tries (and, as root inside a container
-# build, always fails non-critically) to auto-build immediately on
-# install; dnf5 reports that as a failed transaction even though the
-# package's files land fine, so this is wrapped and followed by an
-# explicit akmods build below.
-dnf5 -y install "akmod-nvidia-${DRIVER_VERSION}" || true
-
-# Our own kernel, not the running container host's. akmod-nvidia builds the
-# open kernel modules (vs. proprietary) when KERNEL_MODULE_TYPE=open, same
-# as ublue-os/akmods' own build script for this exact package.
 KERNEL_UNAME_R="$(rpm -q kernel-core --queryformat '%{VERSION}-%{RELEASE}.%{ARCH}')"
-export KERNEL_MODULE_TYPE=open
-akmods --force --kernels "${KERNEL_UNAME_R}" --kmod nvidia
+
+if [[ "${KERNEL_FLAVOR:-ublue}" == "ublue" ]]; then
+    # Universal Blue's precompiled kmod-nvidia (open modules) and the
+    # matching userspace driver from the same image, as Bazzite does. Built
+    # for exactly this kernel and signed with Universal Blue's key, so
+    # nothing here needs a signature of ours (see sign-kmods.sh).
+    dnf5 -y install \
+        /tmp/rpms/nvidia/kmods/kmod-nvidia-"${KERNEL_UNAME_R}"-*.rpm \
+        /tmp/rpms/nvidia/nvidia/*.rpm
+else
+    # The custom image's kernel has no precompiled kmod-nvidia: it
+    # hard-requires the stock kernel's kernel-uname-r. Build the open kmod
+    # here instead.
+    #
+    # Pin an exact NVR so the akmod and the userspace driver below resolve to
+    # the same release even if negativo17 publishes a new build mid-transaction.
+    DRIVER_VERSION="$(dnf5 info akmod-nvidia | grep -E '^Version|^Release' | awk '{print $3}' | xargs | sed 's/ /-/')"
+    # akmod-nvidia's own %post always tries (and, as root inside a container
+    # build, always fails non-critically) to auto-build immediately on
+    # install; dnf5 reports that as a failed transaction even though the
+    # package's files land fine, so this is wrapped and followed by an
+    # explicit akmods build below.
+    dnf5 -y install "akmod-nvidia-${DRIVER_VERSION}" || true
+
+    # Our own kernel, not the running container host's. akmod-nvidia builds the
+    # open kernel modules (vs. proprietary) when KERNEL_MODULE_TYPE=open, same
+    # as ublue-os/akmods' own build script for this exact package.
+    export KERNEL_MODULE_TYPE=open
+    akmods --force --kernels "${KERNEL_UNAME_R}" --kmod nvidia
+fi
 modinfo /usr/lib/modules/"${KERNEL_UNAME_R}"/extra/nvidia/nvidia{,-drm,-modeset,-peermem,-uvm}.ko.xz >/dev/null ||
     (find /var/cache/akmods/nvidia/ -name '*.failed.log' -print -exec cat {} \; && exit 1)
 
