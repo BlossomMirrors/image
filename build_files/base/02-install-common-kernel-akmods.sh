@@ -155,6 +155,11 @@ if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
         mapfile -t OPENRAZER_DEPS < <(rpm -qp --requires /tmp/openrazer/openrazer-daemon-*.rpm |
             grep -v -e '^rpmlib(' -e '^openrazer-kernel-modules-dkms')
         dnf5 -y install "${OPENRAZER_DEPS[@]}"
+        # dnf only imports a repo's key when it installs from that repo, and
+        # plain rpm refuses the daemon without it (NOKEY)
+        while read -r key; do
+            rpm --import "${key//\$releasever/$(rpm -E %fedora)}"
+        done < <(sed -n 's/^gpgkey=//p' /etc/yum.repos.d/hardware:razer.repo)
         rpm -i --nodeps /tmp/openrazer/openrazer-daemon-*.rpm
         rm -rf /tmp/openrazer
         sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
