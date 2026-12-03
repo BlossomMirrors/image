@@ -43,6 +43,12 @@ eac-check:
         fail "IOMMU not active" "Enable VT-d / AMD-Vi (IOMMU) in your firmware settings"
     elif grep -qwE 'iommu=pt|iommu.passthrough=1' /proc/cmdline; then
         fail "IOMMU in passthrough mode" "Remove iommu=pt / iommu.passthrough=1 from the kernel command line"
+    # EAC wants both requested explicitly, on AMD too. bootc only adds kargs.d
+    # entries that change between images, so older installs lack them.
+    elif ! grep -qw 'intel_iommu=on' /proc/cmdline; then
+        fail "intel_iommu=on not set on the kernel command line" "Run: adjust grub add-karg intel_iommu=on"
+    elif ! grep -qw 'iommu.passthrough=0' /proc/cmdline; then
+        fail "iommu.passthrough=0 not set on the kernel command line" "Run: adjust grub add-karg iommu.passthrough=0"
     else
         pass "IOMMU active with DMA translation"
         # some drivers (e.g. amdgpu on some ASICs) still ask for an identity
