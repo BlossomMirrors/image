@@ -120,8 +120,8 @@ cp /usr/share/blossomos/secureboot/akmods-ublue.der /etc/pki/akmods/certs/akmods
 # with Universal Blue's key, so every module this image loads is signed by the
 # same MOK as the kernel, nothing by a key of our own. Easy Anti-Cheat v2
 # (Fortnite) wants distribution-signed modules only; sign-kmods.sh checks it.
-# OpenRazer only comes along once Universal Blue builds it for this kernel
-# flavor (as of Fedora 45 only for ogc).
+# OpenRazer only comes along when Universal Blue builds it for this kernel
+# flavor.
 #
 # blossomos: our patched kernel has no precompiled kmods, so build them here
 # and let sign-kmods.sh sign them with BlossomOS' key.
@@ -132,7 +132,9 @@ if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
         /tmp/rpms/kmods/kmod-xone-*.rpm
         /tmp/rpms/common/v4l2loopback-*.rpm
         /tmp/rpms/kmods/kmod-v4l2loopback-*.rpm
-        /tmp/rpms/common/openrazer-kmod-common-*.rpm
+        # openrazer-kmod-common, shipped as "openrazer" (udev rules, plugdev
+        # group) since Fedora 45
+        /tmp/rpms/common/openrazer-*.rpm
         /tmp/rpms/kmods/kmod-openrazer-*.rpm
     )
     shopt -u nullglob
@@ -142,8 +144,19 @@ if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
     done
     dnf5 -y install "${KMOD_RPMS[@]}"
     if printf '%s\n' "${KMOD_RPMS[@]}" | grep -q "/kmod-openrazer-"; then
+        # hardware:razer's openrazer-daemon hard-requires
+        # openrazer-kernel-modules-dkms, which kmod-openrazer makes redundant
+        # (and which would build modules signed by nobody's key). Install the
+        # daemon's other dependencies through dnf and the daemon itself
+        # without that one.
         dnf -y config-manager addrepo --overwrite --from-repofile=https://openrazer.github.io/hardware:razer.repo
-        dnf -y install --exclude=openrazer-kernel-modules-dkms openrazer-daemon
+        mkdir -p /tmp/openrazer
+        dnf5 -y download --destdir=/tmp/openrazer openrazer-daemon
+        mapfile -t OPENRAZER_DEPS < <(rpm -qp --requires /tmp/openrazer/openrazer-daemon-*.rpm |
+            grep -v -e '^rpmlib(' -e '^openrazer-kernel-modules-dkms')
+        dnf5 -y install "${OPENRAZER_DEPS[@]}"
+        rpm -i --nodeps /tmp/openrazer/openrazer-daemon-*.rpm
+        rm -rf /tmp/openrazer
         sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
     fi
 else
