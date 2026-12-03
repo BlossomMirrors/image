@@ -83,5 +83,5 @@ eac-check:
     else
         gum style --foreground 1 --bold "This system does not meet all Easy Anti-Cheat Linux v2 requirements."
     fi
-    warn "Games also check the kernel is signed with a key on Epic's well-known list." "BlossomOS ships Universal Blue's kernel and kmods, signed with their key. The custom image's kernel and the nvidia-legacy driver are signed with the BlossomOS key, which may not be on that list."
+    warn "Games also check the kernel is signed with a key on Epic's well-known list." "BlossomOS ships Universal Blue's kernel and kmods, signed with their key. The custom image's kernel and the nvidia-legacy driver are BlossomOS' own builds, which Easy Anti-Cheat doesn't accept."
     exit "$FAILED"
