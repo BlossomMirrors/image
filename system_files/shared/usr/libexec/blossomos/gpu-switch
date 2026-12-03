@@ -15,6 +15,10 @@ image_ref() {
 
 booted=$(rpm-ostree status --json | jq -r '.deployments[] | select(.booted) | ."container-image-reference" // empty')
 [[ -n "$booted" ]] || { echo "No booted container image found" >&2; exit 1; }
+# Stay on a signature-verified origin: a plain bootc switch writes an
+# unverified one, which integrity mode refuses to boot
+sigpolicy=()
+[[ "$booted" == ostree-image-signed:* ]] && sigpolicy=(--enforce-container-sigpolicy)
 booted=$(image_ref "$booted")
 
 # Only allow switching between variants of the booted image
@@ -23,4 +27,4 @@ if [[ "${target%:*}" != "${booted%:*}" || ! "${target##*:}" =~ ^[A-Za-z0-9._-]+$
     exit 1
 fi
 
-exec bootc switch --progress-fd 3 "$target" 3>&1 1>&2
+exec bootc switch "${sigpolicy[@]}" --progress-fd 3 "$target" 3>&1 1>&2

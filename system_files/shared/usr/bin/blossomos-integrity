@@ -496,13 +496,13 @@ def cmd_switch(args):
 def cmd_migrate_origin(args):
     require_root()
     status = rpm_ostree_status()
-    booted = deployment(status, "booted") or {}
-    staged = deployment(status, "staged") or {}
-    for dep in (staged, booted):
-        if parse_origin(dep.get("container-image-reference"))[0] == "signed":
-            return 0, {"action": "already-signed",
-                       "image": dep.get("container-image-reference")}
-    ref = booted.get("container-image-reference")
+    # The deployment that boots next is what integrity mode checks: a staged
+    # one with an unverified origin (a plain `bootc switch`) is refused even
+    # when the booted one is signed.
+    nxt = deployment(status, "staged") or deployment(status, "booted") or {}
+    ref = nxt.get("container-image-reference")
+    if parse_origin(ref)[0] == "signed":
+        return 0, {"action": "already-signed", "image": ref}
     mode, transport, image = parse_origin(ref)
     if mode != "unverified" or transport != "registry":
         return 0, {"action": "skipped", "image": ref, "reason": "not an unverified registry origin"}
