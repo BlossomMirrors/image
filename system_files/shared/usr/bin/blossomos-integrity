@@ -340,9 +340,40 @@ def read_env(path):
         return None
     return out
 
-def usr_is_overlay():
-    r = subprocess.run(["findmnt", "-n", "-o", "FSTYPE", "/usr"], capture_output=True, text=True)
-    return r.stdout.strip() == "overlay"
+# System extensions systemd-sysext may merge read-only into /usr without
+# that counting as an unlocked /usr.
+ALLOWED_SYSEXTS = {"easyanticheat_eos"}
+SYSEXT_DIR = "/run/systemd/sysext"
+
+def usr_overlay():
+    """Whether /usr is an overlay that can change it, and the allowed system
+    extensions merged into it."""
+    r = subprocess.run(["findmnt", "-n", "-o", "FSTYPE,SOURCE,OPTIONS", "/usr"],
+                       capture_output=True, text=True)
+    parts = r.stdout.split(None, 2)
+    if not parts or parts[0] != "overlay":
+        return False, []
+    if len(parts) < 3 or parts[1] != "sysext":
+        return True, []
+    opts = {}
+    for o in parts[2].strip().split(","):
+        k, _, v = o.partition("=")
+        opts[k] = v
+    if "upperdir" in opts or "lowerdir" not in opts:
+        return True, []
+    layers = opts["lowerdir"].split(":")
+    if layers[-1] != "/usr":
+        return True, []
+    extensions = []
+    for layer in layers[:-1]:
+        if layer == f"{SYSEXT_DIR}/meta/usr":
+            continue
+        prefix = f"{SYSEXT_DIR}/extensions/"
+        name = layer[len(prefix):-len("/usr")] if layer.startswith(prefix) and layer.endswith("/usr") else None
+        if not name or "/" in name or name not in ALLOWED_SYSEXTS:
+            return True, []
+        extensions.append(name)
+    return False, extensions
 
 def collect(online=False):
     reasons = []
@@ -385,8 +416,8 @@ def collect(online=False):
         if not ok:
             reasons.append("image-digest-signature-invalid")
     unlocked = booted.get("unlocked", "none")
-    overlay = usr_is_overlay()
-    report["usr"] = {"unlocked": unlocked, "overlay": overlay}
+    overlay, extensions = usr_overlay()
+    report["usr"] = {"unlocked": unlocked, "overlay": overlay, "extensions": extensions}
     if unlocked != "none" or overlay:
         reasons.append("usr-unlocked")
     layering = {
@@ -432,7 +463,7 @@ def cmd_check(args):
         print(f"Secure Boot:    {report['secure_boot']}")
         print(f"Lockdown:       {report['lockdown']}")
         print(f"TPM:            {report['tpm']}")
-        print(f"/usr:           unlocked={report['usr']['unlocked']} overlay={report['usr']['overlay']}")
+        print(f"/usr:           unlocked={report['usr']['unlocked']} overlay={report['usr']['overlay']} extensions={','.join(report['usr']['extensions']) or 'none'}")
         print(f"Integrity mode: {report['integrity_mode']}")
         v = report["verity"]
         print(f"fs-verity:      enabled={v['enabled']} enforced={v['enforced']}"
