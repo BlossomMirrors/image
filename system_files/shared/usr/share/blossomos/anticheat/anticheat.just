@@ -29,6 +29,27 @@ eac-check:
         fail "Secure Boot disabled" "Enable Secure Boot in your firmware settings and run: adjust secureboot enroll-mok"
     fi
 
+    # 3b. only MOKs Epic knows: games refuse to start with any other enrolled
+    if mokutil --sb-state 2>/dev/null | grep -q "SecureBoot enabled"; then
+        UBLUE="$(openssl x509 -inform der -in /usr/share/blossomos/secureboot/akmods-ublue.der -noout -fingerprint -sha1 2>/dev/null)"
+        TMP="$(mktemp -d)"
+        (cd "$TMP" && mokutil --export >/dev/null 2>&1)
+        EXTRA=()
+        for der in "$TMP"/MOK-*.der; do
+            [[ -e "$der" ]] || continue
+            subject="$(openssl x509 -inform der -in "$der" -noout -subject -nameopt oneline 2>/dev/null)"
+            [[ "$subject" == *"Fedora Secure Boot CA"* ]] && continue
+            [[ -n "$UBLUE" && "$(openssl x509 -inform der -in "$der" -noout -fingerprint -sha1)" == "$UBLUE" ]] && continue
+            EXTRA+=("$(sed -n 's/.*CN = \([^,]*\).*/\1/p' <<<"$subject")")
+        done
+        rm -rf "$TMP"
+        if (( ${#EXTRA[@]} )); then
+            fail "Unrecognized Machine Owner Keys enrolled: $(IFS=,; echo "${EXTRA[*]}" | sed 's/,/, /g')" "Run: adjust secureboot unenroll-extra"
+        else
+            pass "Only Fedora's and Universal Blue's Machine Owner Keys enrolled"
+        fi
+    fi
+
     # 4. measured boot - grub2 measures the kernel and cmdline into PCR 8/9
     # (securityfs reports the event log's size as 0, so only check it exists)
     if [[ -e /sys/kernel/security/tpm0/binary_bios_measurements ]] &&
