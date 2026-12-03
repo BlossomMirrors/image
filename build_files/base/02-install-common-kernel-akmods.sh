@@ -113,6 +113,15 @@ openssl x509 -inform der -in /usr/share/blossomos/secureboot/akmods-ublue.der -n
 mkdir -p /etc/pki/akmods/certs
 cp /usr/share/blossomos/secureboot/akmods-ublue.der /etc/pki/akmods/certs/akmods-ublue.der
 
+# /var is a fresh, empty tmpfs for this RUN step (Containerfile.in mounts
+# it that way), so /var/tmp doesn't have the usual world-writable sticky
+# bit yet. akmods drops privileges to the akmods user via runuser to run
+# rpmbuild, which needs to write there; without this every akmods build
+# (here on the custom image, and nvidia-legacy's in 04-nvidia-legacy.sh)
+# fails with "Permission denied" writing to /var/tmp.
+mkdir -p /var/tmp
+chmod 1777 /var/tmp
+
 # Out-of-tree kernel modules.
 #
 # ublue: Universal Blue's precompiled kmods from the akmods image, the way
@@ -165,14 +174,6 @@ if [[ "${KERNEL_FLAVOR}" == "ublue" ]]; then
         sed -i 's@enabled=1@enabled=0@g' /etc/yum.repos.d/hardware:razer.repo
     fi
 else
-    # /var is a fresh, empty tmpfs for this RUN step (Containerfile.in mounts
-    # it that way), so /var/tmp doesn't have the usual world-writable sticky
-    # bit yet. akmods drops privileges to the akmods user via runuser to run
-    # rpmbuild, which needs to write there; without this every akmods build
-    # below fails with "Permission denied" writing to /var/tmp.
-    mkdir -p /var/tmp
-    chmod 1777 /var/tmp
-
     # xone (Xbox controller/wireless adapter) from ublue-os' own akmods COPR,
     # as an akmod (dkms-buildable source) instead of the precompiled kmod-xone
     # mounted from the akmods image, which is built against Fedora's stock
