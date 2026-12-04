@@ -1,8 +1,12 @@
 # Easy Anti-Cheat Linux v2 platform requirements
 # https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
 #
-# lockdown=integrity: secure boot already raises lockdown to integrity on
-#   Fedora kernels, but EAC wants it requested explicitly on the cmdline
+# lockdown=integrity is deliberately not set here: kargs.d can't make it
+#   conditional on secure boot, and without secure boot the kernel loads no
+#   MOKs, so every out-of-tree kmod (nvidia included) is refused and the
+#   system boots to a black screen. Secure boot already raises lockdown to
+#   integrity on Fedora kernels; EAC's explicit cmdline request is added with
+#   `adjust grub add-karg lockdown=integrity`, which eac-check suggests.
 # intel_iommu=on: CONFIG_INTEL_IOMMU_DEFAULT_ON is unset, AMD is on by default
 # iommu.passthrough=0: DMA translation, not identity mapping, for every device
 # sysctl.kernel.kexec_load_disabled=1: kexec'ing a new kernel would skip the
@@ -10,5 +14,5 @@
 #
 # BPF LSM, TPM 2.0, secure boot and measured boot (shim + grub2) need no
 # kargs, CONFIG_LSM already includes bpf.
-kargs = ["lockdown=integrity", "intel_iommu=on", "iommu.passthrough=0", "sysctl.kernel.kexec_load_disabled=1"]
+kargs = ["intel_iommu=on", "iommu.passthrough=0", "sysctl.kernel.kexec_load_disabled=1"]
 match-architectures = ["x86_64"]
