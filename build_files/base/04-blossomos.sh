@@ -35,6 +35,7 @@ dnf5 -y install \
     blossom-plymouth-theme \
     blossom-kcm-software-update \
     blossom-kcm-help-support \
+    blossom-kcm-firmware \
     driveman \
     blossom-recovery \
     blossom-p2pupdated \
