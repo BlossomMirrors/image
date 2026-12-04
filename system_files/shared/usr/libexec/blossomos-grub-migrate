@@ -4,6 +4,27 @@ set -oue pipefail
 
 version_stamp="/etc/blossomos-grub-migrate.version"
 
+# Easy Anti-Cheat v2 wants lockdown=integrity on the cmdline, but kargs.d
+# can't make it conditional: without secure boot the kernel loads no MOKs, so
+# lockdown refuses every out-of-tree kmod (nvidia included) and the system
+# boots to a black screen. Keep it in step with the firmware on every boot
+# instead; the change applies from the next boot on.
+sync_lockdown_karg() {
+    local sb_var="/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    local sb=0
+    if [[ -r "$sb_var" && "$(od -An -tu1 -j4 -N1 "$sb_var" | tr -d ' ')" == "1" ]]; then
+        sb=1
+    fi
+    if [[ "$sb" == "1" ]]; then
+        grep -qwE 'lockdown=(integrity|confidentiality)' /proc/cmdline && return 0
+        rpm-ostree kargs --append-if-missing=lockdown=integrity
+    else
+        grep -qw 'lockdown=integrity' /proc/cmdline || return 0
+        rpm-ostree kargs --delete-if-present=lockdown=integrity
+    fi
+}
+sync_lockdown_karg || echo "Could not sync lockdown=integrity with the secure boot state" >&2
+
 # Lets a user's own edits to /etc/default/grub stick afterwards. The daemon
 # runs once per boot but only actually migrates if this stamp is missing.
 if [[ -f "$version_stamp" ]]; then
