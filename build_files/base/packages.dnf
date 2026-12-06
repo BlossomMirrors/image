@@ -212,6 +212,13 @@ qemu-kvm
 virt-manager
 virt-viewer
 
+# Guest integration when BlossomOS runs in a VM (BlossomOS Switch's
+# "Try BlossomOS"): shared clipboard, host shutdown and the host's shared
+# folder mapped to the user
+bindfs
+qemu-guest-agent
+spice-vdagent
+
 # Web / Media Apps
 filelight
 isoimagewriter
