@@ -8,7 +8,7 @@ After=local-fs.target dbus.service blossomos-bootmsg.service blossomos-snapper-s
 # Before anyone can log in, before Reset on Restart puts its overlays over
 # the homes and before Plasma Setup decides whether to run
 Before=systemd-user-sessions.service display-manager.service plasma-setup.service
-Before=blossomos-home-reset.service brew-setup.service flatpak-preinstall.service
+Before=polmand.service brew-setup.service flatpak-preinstall.service
 Before=plymouth-quit.service plymouth-quit-wait.service
 
 [Service]

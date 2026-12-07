@@ -39,8 +39,6 @@ fi
 systemctl enable polmand.service
 systemctl enable blossomos-snapper-setup.service
 systemctl enable blossomos-snapper-exclude.service
-systemctl enable blossomos-home-reset.service
-systemctl enable blossomos-home-reset-check.timer
 systemctl enable blossomos-diskspace-guard.service
 systemctl enable blossomos-diskspace-reserve.timer
 systemctl disable blossomos-recovery-sync.service

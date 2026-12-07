@@ -100,10 +100,6 @@ regular_users() {
 "$STATUS" set "$(msg start)"
 sleep 2
 
-# Reset on Restart (driveman) puts an overlay over every home, which would
-# turn all of the following into no-ops. Turn it off for good.
-rm -f /etc/blossomos/home-reset.conf
-
 # --- Snapshots ----------------------------------------------------------
 # First, so no copy of the user's files survives in a snapshot
 step snapshots
