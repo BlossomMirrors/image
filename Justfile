@@ -4,17 +4,17 @@ export base_image_org := env("BASE_IMAGE_ORG", "quay.io/fedora-ostree-desktops")
 export base_image_name := env("BASE_IMAGE_NAME", "kinoite")
 export brew_image := env("BREW_IMAGE", "ghcr.io/ublue-os/brew:latest")
 rechunker_image := "ghcr.io/ublue-os/legacy-rechunk:v1.0.1-x86_64@sha256:2627cbf92ca60ab7372070dcf93b40f457926f301509ffba47a04d6a9e1ddaf7"
-stable_version := "44"
-latest_version := "44"
+stable_version := "45"
+latest_version := "45"
 beta_version := "45"
 images := '(
     [blossomos]=blossomos
-    [blossomos-dx]=blossomos-dx
 )'
 flavors := '(
     [main]=main
     [nvidia-open]=nvidia-open
     [nvidia-legacy]=nvidia-legacy
+    [custom]=custom
 )'
 tags := '(
     [stable]=stable
@@ -173,11 +173,6 @@ build $image="blossomos" $tag="latest" $flavor="main" rechunk="0" ghcr="0" pipel
 
     # Build Arguments
     BUILD_ARGS=()
-    # Target
-    if [[ "${image}" =~ dx ]]; then
-           BUILD_ARGS+=("--build-arg" "IMAGE_FLAVOR=dx")
-           target="dx"
-    fi
     BUILD_ARGS+=("--build-arg" "AKMODS_FLAVOR=${akmods_flavor}")
     BUILD_ARGS+=("--build-arg" "BASE_IMAGE_ORG=${base_image_org}")
     BUILD_ARGS+=("--build-arg" "BASE_IMAGE_NAME=${base_image_name}")
@@ -187,6 +182,13 @@ build $image="blossomos" $tag="latest" $flavor="main" rechunk="0" ghcr="0" pipel
     BUILD_ARGS+=("--build-arg" "IMAGE_NAME=${image_name}")
     BUILD_ARGS+=("--build-arg" "IMAGE_VENDOR={{ repo_organization }}")
     BUILD_ARGS+=("--build-arg" "KERNEL=${kernel_release}")
+    # Only the custom flavor ships our patched kernel (Apple T2 Touch Bar,
+    # keyboard and WiFi), everything else Universal Blue's
+    if [[ "${flavor}" == "custom" ]]; then
+        BUILD_ARGS+=("--build-arg" "KERNEL_FLAVOR=blossomos")
+    else
+        BUILD_ARGS+=("--build-arg" "KERNEL_FLAVOR=ublue")
+    fi
     BUILD_ARGS+=("--build-arg" "VERSION=${ver}")
     if [[ -z "$(git status -s)" ]]; then
         BUILD_ARGS+=("--build-arg" "SHA_HEAD_SHORT=$(git rev-parse --short HEAD)")
@@ -582,16 +584,23 @@ secureboot $image="blossomos" $tag="latest" $flavor="main":
     VMLINUZ="/tmp/vmlinuz-${CI_JOB_ID:-local}"
     KERNEL_SIGN_CRT="/tmp/kernel-sign-${CI_JOB_ID:-local}.crt"
 
-    # Get the vmlinuz to check
-    kernel_release=$(${PODMAN} inspect "${image_name}":"${tag}" | jq -r '.[].Config.Labels["ostree.linux"]')
+    # Get the vmlinuz to check. Looked up in the image rather than taken from
+    # the ostree.linux label, which names the akmods kernel even in the
+    # custom image.
+    kernel_release=$(${PODMAN} run --rm --entrypoint /usr/bin/ls "${image_name}":"${tag}" /usr/lib/modules | sort -V | tail -n1)
     TMP=$(${PODMAN} create "${image_name}":"${tag}" bash)
     ${PODMAN} cp "$TMP":/usr/lib/modules/"${kernel_release}"/vmlinuz "${VMLINUZ}"
     ${PODMAN} rm "$TMP"
 
-    # BlossomOS' own secure boot signing cert (committed alongside this
-    # Justfile; see build_files/base/02-install-common-kernel-akmods.sh,
-    # which signs vmlinuz against the matching private key)
-    cp secureboot.crt "${KERNEL_SIGN_CRT}"
+    # The custom image's kernel is signed with BlossomOS' own key (committed
+    # alongside this Justfile; see build_files/base/02-install-common-kernel-akmods.sh),
+    # every other image's keeps Universal Blue's signature.
+    if [[ "${flavor}" == "custom" ]]; then
+        cp secureboot.crt "${KERNEL_SIGN_CRT}"
+    else
+        curl -fsSL --retry 3 "https://github.com/ublue-os/akmods/raw/refs/heads/main/certs/public_key.der" |
+            openssl x509 -inform der -out "${KERNEL_SIGN_CRT}"
+    fi
 
     # Make sure we have sbverify
     CMD="$(command -v sbverify)"
@@ -759,7 +768,7 @@ setup-cache $image="blossomos" $tag="latest" $flavor="main" $ghcr="0" $github_ev
 
     ALLOW_CACHE_WRITE="false"
 
-    BLESSED_IMAGE=blossomos-dx
+    BLESSED_IMAGE=blossomos
 
     if [[ "${image_name}" == "${BLESSED_IMAGE}" ]] && \
        [[ "{{ ghcr }}" == "1" ]] && \

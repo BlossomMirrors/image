@@ -22,8 +22,4 @@ rpm --erase --nodeps --nodb generic-logos || echo "Warning: Failed to remove gen
 # Copy Files to Container
 rsync -rvKl /ctx/system_files/shared/ /
 
-if [[ "${IMAGE_FLAVOR}" == "dx" ]]; then
-  /ctx/build_files/shared/build-dx.sh
-fi
-
 echo "::endgroup::"

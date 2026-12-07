@@ -63,21 +63,33 @@ case "$FEDORA_MAJOR_VERSION" in
         FEDORA_PACKAGES+=(
         )
         ;;
+    45)
+        FEDORA_PACKAGES+=(
+        )
+        ;;
 esac
 
 NEGATIVO_PACKAGES=(
-    ffmpeg
-    ffmpeg-libs
     intel-vaapi-driver
     libfdk-aac
     libva-utils
     pipewire-libs-extra
     uld
-  )
+)
 
 # Install all Fedora packages (bulk - safe from COPR injection)
 echo "Installing ${#FEDORA_PACKAGES[@]} packages from Fedora repos and ${#NEGATIVO_PACKAGES[@]} from Negativo..."
-dnf5 -y install "${FEDORA_PACKAGES[@]}" "${NEGATIVO_PACKAGES[@]}"
+dnf5 -y install \
+    --disablerepo=fedora-multimedia \
+    "${FEDORA_PACKAGES[@]}"
+
+dnf5 -y install "${NEGATIVO_PACKAGES[@]}"
+
+# kcm-fcitx5 5.1.16-1.fc45 still links libPlasma.so.7, but Fedora 45's
+# libplasma ships libPlasma.so.8, so it can't be installed until Fedora
+# rebuilds it. Installed on its own with --skip-broken so the build goes
+# through meanwhile and picks up the rebuild by itself once it lands.
+dnf5 -y install --skip-broken kcm-fcitx5
 
 # waydroid selinux's own semodule call in its postinstall scriptlet does
 # not take effect inside the build container's policy store (same issue
@@ -131,6 +143,8 @@ EOF
 echo "Installing mullvad-vpn from official repo..."
 dnf config-manager addrepo --overwrite --from-repofile=https://repository.mullvad.net/rpm/stable/mullvad.repo
 dnf config-manager setopt mullvad-stable.enabled=0
+# rpm -i below checks the signature against the rpmdb keyring, which dnf5 download does not populate
+rpm --import https://repository.mullvad.net/rpm/mullvad-keyring.asc
 dnf5 download --destdir=/tmp/mullvad --enablerepo='mullvad-stable' mullvad-vpn
 # rpm -i below does not resolve dependencies like dnf install would
 dnf5 -y install dbus-libs libXScrnSaver libnotify
@@ -160,12 +174,32 @@ sed -i \
 # The setuid bit lets split tunneling work for unprivileged users.
 chmod u+s /usr/bin/mullvad-exclude
 
+# upterm for sharing a terminal for remote help, also in the recovery
+# environment (its overlay is built from this image's files). The release
+# RPM is unsigned, so pin its checksum.
+UPTERM_VERSION=0.41.0
+UPTERM_SHA256=e46efd58badd255fbfdbb3097b8345740f26dd150845394a6ef5f037aaac347f
+echo "Installing upterm ${UPTERM_VERSION}..."
+mkdir -p /tmp/upterm
+curl --retry 3 -fsSLo /tmp/upterm/upterm.rpm \
+    "https://github.com/owenthereal/upterm/releases/download/v${UPTERM_VERSION}/upterm_linux_amd64.rpm"
+echo "${UPTERM_SHA256}  /tmp/upterm/upterm.rpm" | sha256sum -c -
+dnf5 -y install /tmp/upterm/upterm.rpm
+rm -rf /tmp/upterm
+
+# Remove foot .desktop files
+rm -f /usr/share/applications/foot-server.desktop
+rm -f /usr/share/applications/foot.desktop
+rm -f /usr/share/applications/footclient.desktop
+
 # Install COPR packages using isolated enablement (secure)
 echo "Installing COPR packages with isolated repo enablement..."
 
 # From ublue-os/packages
+# ublue-os-libvirt-workarounds: makes libvirt work on an image based system
 copr_install_isolated "ublue-os/packages" \
     "oversteer-udev" \
+    "ublue-os-libvirt-workarounds" \
     "uupd"
 
 # Version-specific COPR packages
@@ -176,6 +210,9 @@ case "$FEDORA_MAJOR_VERSION" in
 
         ;;
     44)
+
+        ;;
+    45)
 
         ;;
 esac
@@ -214,6 +251,9 @@ EXCLUDED_PACKAGES=(
     firefox
     firefox-langpacks
     firewall-config
+    firewalld
+    python3-firewall
+    plasma-firewall-firewalld
     google-noto-sans-cjk-vf-fonts
     kcharselect
     khelpcenter
@@ -237,6 +277,9 @@ case "$FEDORA_MAJOR_VERSION" in
         EXCLUDED_PACKAGES+=()
         ;;
     44)
+        EXCLUDED_PACKAGES+=()
+        ;;
+    45)
         EXCLUDED_PACKAGES+=()
         ;;
 esac
@@ -271,11 +314,6 @@ rm -rf /usr/share/plasma/look-and-feel/org.fedoraproject.fedora.desktop/
 #    dnf5 upgrade --refresh --advisory=FEDORA-2024-dd2e9fb225
 #fi
 
-dnf -y install plasma-firewall
-
-# Install DX specific packages
-if [[ "${IMAGE_FLAVOR}" == "dx" ]]; then
-  /ctx/build_files/dx/00-dx.sh
-fi
+dnf -y install --setopt=install_weak_deps=False plasma-firewall plasma-firewall-ufw
 
 echo "::endgroup::"

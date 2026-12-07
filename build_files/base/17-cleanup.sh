@@ -18,20 +18,43 @@ systemctl disable mullvad-early-boot-blocking.service
 # systemd-oomd's default cgroup pressure thresholds kill foreground apps
 # (Plasma, browser tabs) too eagerly under memory pressure before MGLRU's
 # working-set protection gets a chance to help. Disable it; the kernel's own
-# OOM killer remains as the last resort.
+# OOM killer remains as the last resort. The blossomos-oom-focus KWin script
+# and its D-Bus activated daemon (/usr/libexec/blossomos/oom-focus) raise the
+# oom_score_adj of unfocused app windows so that one picks those first.
 systemctl disable systemd-oomd.service
 systemctl disable systemd-oomd.socket
+# Speed up systemd startup by disabling NetworkManager-wait-online.service
+systemctl disable NetworkManager-wait-online.service
+# Enable all other neccesary services
 systemctl enable brew-setup.service
 systemctl enable blossomos-groups.service
+systemctl enable blossomos-brcmfmac43602.service
 systemctl enable blossomos-grub-migrate.service
+systemctl enable blossomos-firewall-migrate.service
+systemctl enable ufw.service
+# Socket activated, only runs while an application asks for a license check
+if [[ -f /usr/lib/systemd/system/blossomos-licensed.socket ]]; then
+    systemctl enable blossomos-licensed.socket
+fi
 systemctl enable blossomos-snapper-setup.service
+systemctl enable blossomos-snapper-exclude.service
+systemctl enable blossomos-home-reset.service
+systemctl enable blossomos-home-reset-check.timer
+systemctl enable blossomos-diskspace-guard.service
+systemctl enable blossomos-diskspace-reserve.timer
+systemctl disable blossomos-recovery-sync.service
+systemctl enable blossomos-recovery-sync.timer
+systemctl enable blossomos-recovery-sync.path
+systemctl enable blossomos-recovery-boot-ok.service
 systemctl enable snapper-timeline.timer
 systemctl enable snapper-cleanup.timer
 systemctl enable blossomos-bootmsg.service
+systemctl enable blossomos-factory-reset.service
 systemctl enable blossomos-flatpak-overrides.service
 systemctl --global enable blossomos-flatpak-overrides-user.service
 systemctl --global enable podman-auto-update.timer
 systemctl enable input-remapper.service
+systemctl enable cups-browsed.service
 
 # dmem cgroup VRAM prioritization for foreground apps (games). No-op without
 # a kernel that supports the dmem cgroup controller, see kernel-blossomos'
@@ -45,29 +68,36 @@ systemctl --global enable kairpodsd.service
 # Nuke possible Fedora flatpak repos
 systemctl enable flatpak-nuke-fedora.service
 
-# Keep the blossomos flatpak remote's trusted GPG key in sync with what's
-# currently published, so a server-side key rotation doesn't leave already
-# installed systems stuck trusting a stale key
-systemctl enable blossomos-flatpak-key-refresh.timer
-
-# Report this machine to the BlossomOS licensing service at boot and hourly
-# thereafter, activating it on first contact
-systemctl enable blossomos-activation.timer
-
 # Nothing on this image otherwise runs `flatpak preinstall`, so
 # packages.flatpak's preinstall.d entries would never reach machines that
 # were already provisioned before an entry was added
-systemctl enable flatpak-preinstall.service
+# Keep network downloads off the path to graphical.target. Disable the old
+# service links as well, so the image does not retain direct boot activation.
+systemctl disable flatpak-preinstall.service
+systemctl enable flatpak-preinstall.timer
+# Keeps preinstall from reinstalling Helium/Thunderbird after the user removes them
+systemctl enable blossomos-flatpak-preinstall-migrate.service
+
+# Fedora's atomic desktop preset enables these expensive cache refreshes at
+# every boot. Keep the refreshes, but run them after startup instead.
+systemctl disable fedora-atomic-desktop-appstream-cache-refresh.service
+systemctl disable fedora-atomic-desktop-mandb-update.service
+systemctl enable fedora-atomic-desktop-appstream-cache-refresh.timer
+systemctl enable fedora-atomic-desktop-mandb-update.timer
 
 # org.kde.KStyle.BlossomUI needs all three of its branches installed at
 # once, which preinstall.d can't express (one branch per app id)
-systemctl enable blossomos-flatpak-kstyle-branches.service
+systemctl disable blossomos-flatpak-kstyle-branches.service
+systemctl enable blossomos-flatpak-kstyle-branches.timer
 
 # disable sunshine service
 systemctl --global disable app-dev.lizardbyte.app.Sunshine.service
 
 # Enable the automatic updates by default
 systemctl enable rpm-ostreed-automatic.timer
+
+# Fix flatpaks being broken after running usroverlay
+systemctl --global enable blossomos-usroverlay-portal.path
 
 # Hide Desktop Files. Hidden removes mime associations
 # kbd-layout-viewer5 ships from fcitx5-configtool; its actual config UI
@@ -117,7 +147,7 @@ for i in /etc/yum.repos.d/_copr:*.repo; do
 done
 
 # Disable RPM Fusion repos
-for i in /etc/yum.repos.d/rpmfusion-*.repo; do
+for i in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
     if [[ -f "$i" ]]; then
         sed -i 's@enabled=1@enabled=0@g' "$i"
     fi

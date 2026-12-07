@@ -1,9 +1,9 @@
 ARG BASE_IMAGE_ORG="${BASE_IMAGE_ORG}:-quay.io/fedora-ostree-desktops"
 ARG BASE_IMAGE_NAME="${BASE_IMAGE_NAME}:-kinoite"
 ARG BASE_IMAGE="${BASE_IMAGE_ORG}/${BASE_IMAGE_NAME}"
-ARG FEDORA_MAJOR_VERSION="${FEDORA_MAJOR_VERSION}:-44"
-ARG AKMODS_FLAVOR="${AKMODS_FLAVOR}-${FEDORA_MAJOR_VERSION}:-coreos-testing-44"
-ARG KERNEL="${KERNEL}:-7.2.11-200.fc44.x86_64"
+ARG FEDORA_MAJOR_VERSION="${FEDORA_MAJOR_VERSION}:-45"
+ARG AKMODS_FLAVOR="${AKMODS_FLAVOR}-${FEDORA_MAJOR_VERSION}:-main-45"
+ARG KERNEL="${KERNEL}:-7.3.4-300.fc45.x86_64"
 ARG BREW_IMAGE="${BREW_IMAGE}:-ghcr.io/ublue-os/brew:latest"
 ARG BREW_IMAGE_SHA=""
 
@@ -32,6 +32,9 @@ COPY /system_files /system_files
 COPY /secureboot.crt /secureboot.crt
 COPY /secureboot.der /secureboot.der
 
+# /* public image signing key, see build_files/base/16-integrity.sh */
+COPY /cosign.pub /cosign.pub
+
 # /* blossomos image section */
 FROM ${BASE_IMAGE}:${FEDORA_MAJOR_VERSION} AS base
 
@@ -41,11 +44,12 @@ ARG FEDORA_MAJOR_VERSION=""
 ARG IMAGE_NAME="blossomos"
 ARG IMAGE_VENDOR="blossomos"
 ARG KERNEL=""
+# /* ublue (Universal Blue kernel) or blossomos (patched, custom image only) */
+ARG KERNEL_FLAVOR="ublue"
 ARG SHA_HEAD_SHORT="dedbeef"
 ARG UBLUE_IMAGE_TAG="latest"
 ARG PUBLISHED_TAG=""
 ARG VERSION=""
-ARG IMAGE_FLAVOR=""
 ARG IMAGE_REF=""
 ARG BLOSSOM_REPO_URL="https://repo.blossomos.org/rpm/"
 
@@ -66,7 +70,8 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/shared/build.sh && \
     /ctx/build_files/base/01-packages.sh && \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
-    /ctx/build_files/base/03-fetch.sh
+    /ctx/build_files/base/03-fetch.sh && \
+    /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos:stable with zfs no nvidia */
@@ -85,7 +90,8 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/01-packages.sh && \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/zfs.sh && \
-    /ctx/build_files/base/03-fetch.sh
+    /ctx/build_files/base/03-fetch.sh && \
+    /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos-nvidia-open:latest no zfs */
@@ -104,7 +110,8 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/01-packages.sh && \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/03-fetch.sh && \
-    /ctx/build_files/base/04-nvidia.sh
+    /ctx/build_files/base/04-nvidia.sh && \
+    /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos-nvidia-open:stable with ZFS */
@@ -125,7 +132,8 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/03-fetch.sh && \
     /ctx/build_files/base/04-nvidia.sh && \
-    /ctx/build_files/base/zfs.sh
+    /ctx/build_files/base/zfs.sh && \
+    /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos-nvidia-legacy:latest no zfs, Maxwell/Pascal/Volta proprietary driver */
@@ -144,7 +152,8 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/01-packages.sh && \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/03-fetch.sh && \
-    /ctx/build_files/base/04-nvidia-legacy.sh
+    /ctx/build_files/base/04-nvidia-legacy.sh && \
+    ALLOW_BLOSSOMOS_SIGNED_KMODS=1 /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* blossomos-nvidia-legacy:stable with ZFS */
@@ -165,16 +174,19 @@ RUN --mount=type=tmpfs,dst=/boot \
     /ctx/build_files/base/02-install-common-kernel-akmods.sh && \
     /ctx/build_files/base/03-fetch.sh && \
     /ctx/build_files/base/04-nvidia-legacy.sh && \
-    /ctx/build_files/base/zfs.sh
+    /ctx/build_files/base/zfs.sh && \
+    ALLOW_BLOSSOMOS_SIGNED_KMODS=1 /ctx/build_files/shared/sign-kmods.sh
 #endif
 
 # /* BlossomOS RPM packages and Flatpak remote */
+# /* Sync zstd and libzstd before the offline initramfs build. */
 RUN --mount=type=tmpfs,dst=/boot \
     --mount=type=tmpfs,dst=/var \
     --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache/libdnf5 \
     /ctx/build_files/base/04-blossomos.sh && \
-    { [[ "${IMAGE_FLAVOR}" != "dx" ]] || /ctx/build_files/base/05-blossomos-dx.sh; }
+    dnf5 -y distro-sync --disablerepo='*' --enablerepo=fedora --enablerepo=updates zstd libzstd && \
+    printf 'zstd check\n' | zstd -q -c > /dev/null
 
 # /* Everything that can be done offline after things are in place should be done here */
 RUN --network=none \
@@ -182,6 +194,7 @@ RUN --network=none \
     --mount=type=tmpfs,dst=/run \
     --mount=type=bind,from=ctx,source=/,target=/ctx \
     /ctx/build_files/base/16-override-install.sh && \
+    /ctx/build_files/base/16-integrity.sh && \
     /ctx/build_files/base/17-cleanup.sh && \
     /ctx/build_files/base/18-image-info.sh && \
     /ctx/build_files/base/19-initramfs.sh && \

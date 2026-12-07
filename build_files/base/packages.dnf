@@ -35,6 +35,7 @@ gcc
 autofs
 davfs2
 dracut-live
+fsverity-utils
 fuse-sshfs
 gvfs
 gvfs-fuse
@@ -44,6 +45,12 @@ symlinks
 # Snapshots
 kio-snapshot
 snapper
+
+# Recovery
+kexec-tools
+partitionmanager
+cage
+foot
 
 # Fonts
 google-noto-sans-balinese-fonts
@@ -72,6 +79,7 @@ openrgb-udev-rules
 powerstat
 powertop
 solaar-udev
+tiny-dfr
 steam-devices
 
 # Input Methods
@@ -86,7 +94,6 @@ fcitx5-mozc
 fcitx5-qt
 fcitx5-sayura
 fcitx5-unikey
-kcm-fcitx5
 
 # KDE / Desktop
 kcm-plasmalogin
@@ -103,6 +110,8 @@ plasma-oxygen-qt6
 plasma-union
 plasma-wallpapers-dynamic
 plasma-welcome
+kdialog
+python3-gobject
 polkit-kde
 qqc2-breeze-style
 xdg-desktop-portal-kde
@@ -113,8 +122,6 @@ icoutils
 kdegraphics-thumbnailers
 kdesdk-thumbnailers
 kf6-kimageformats
-libavcodec
-libfdk-aac
 qt6-qtimageformats
 taglib
 
@@ -160,7 +167,10 @@ skanpage
 system-config-printer
 
 # Security
+openssl
 setools-console
+skopeo
+tpm2-tools
 ufw
 
 # Shells / CLI Tools
@@ -190,6 +200,24 @@ git-credential-libsecret
 
 # Virtualization / Containers
 moby-engine
+edk2-ovmf
+libvirt
+libvirt-nss
+qemu-char-spice
+qemu-device-display-virtio-gpu
+qemu-device-display-virtio-vga
+qemu-device-usb-redirect
+qemu-img
+qemu-kvm
+virt-manager
+virt-viewer
+
+# Guest integration when BlossomOS runs in a VM (BlossomOS Switch's
+# "Try BlossomOS"): shared clipboard, host shutdown and the host's shared
+# folder mapped to the user
+bindfs
+qemu-guest-agent
+spice-vdagent
 
 # Web / Media Apps
 filelight
@@ -208,3 +236,15 @@ kaccounts-providers
 merkuro
 kdepim-runtime
 akonadi-search
+
+# Fonts for CJK and others
+vlgothic-fonts
+wqy-microhei-fonts
+naver-nanum-gothic-fonts
+google-noto-sans-kannada-fonts
+google-noto-sans-bamum-fonts
+unifont-fonts
+google-noto-sans-egyptian-hieroglyphs-fonts
+
+# Native Compatibility
+openssl3-libs

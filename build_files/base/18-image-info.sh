@@ -24,6 +24,8 @@ if [[ "${IMAGE_NAME}" =~ nvidia-legacy ]]; then
   image_flavor="nvidia-legacy"
 elif [[ "${IMAGE_NAME}" =~ nvidia-open ]]; then
   image_flavor="nvidia-open"
+elif [[ "${IMAGE_NAME}" =~ custom ]]; then
+  image_flavor="custom"
 fi
 
 cat >$IMAGE_INFO <<EOF

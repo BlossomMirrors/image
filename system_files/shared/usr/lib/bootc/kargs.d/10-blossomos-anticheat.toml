@@ -1,0 +1,15 @@
+# Easy Anti-Cheat Linux v2 platform requirements
+# https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2
+#
+# lockdown=integrity is not set here: without secure boot it would refuse
+#   every MOK-signed kmod (nvidia included). blossomos-grub-migrate adds it on
+#   every boot where secure boot is on and drops it where it's off.
+# intel_iommu=on: CONFIG_INTEL_IOMMU_DEFAULT_ON is unset, AMD is on by default
+# iommu.passthrough=0: DMA translation, not identity mapping, for every device
+# sysctl.kernel.kexec_load_disabled=1: kexec'ing a new kernel would skip the
+#   measured boot log, so it has to be off from the start
+#
+# BPF LSM, TPM 2.0, secure boot and measured boot (shim + grub2) need no
+# kargs, CONFIG_LSM already includes bpf.
+kargs = ["intel_iommu=on", "iommu.passthrough=0", "sysctl.kernel.kexec_load_disabled=1"]
+match-architectures = ["x86_64"]

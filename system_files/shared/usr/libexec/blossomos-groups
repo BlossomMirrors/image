@@ -2,7 +2,17 @@
 # Add all human users to blossomos groups
 set -euo pipefail
 
-GROUPS_TO_ADD=(video render input)
+# libvirt: lets virt-manager manage the system's VMs without a password
+# prompt every time
+GROUPS_TO_ADD=(video render input libvirt)
+
+# Groups a package defines can live in /usr/lib/group only (nss-altfiles),
+# which usermod can't add members to. Copy those into /etc/group first.
+for group in "${GROUPS_TO_ADD[@]}"; do
+    if ! grep -q "^${group}:" /etc/group && grep -q "^${group}:" /usr/lib/group 2>/dev/null; then
+        grep "^${group}:" /usr/lib/group >>/etc/group
+    fi
+done
 
 while IFS=: read -r username _ uid _ _ home shell; do
     [[ "$uid" -lt 1000 ]] && continue

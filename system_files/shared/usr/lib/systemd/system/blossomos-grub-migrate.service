@@ -1,6 +1,8 @@
 [Unit]
 Description=BlossomOS GRUB Defaults Migration
-After=local-fs.target
+# rpm-ostree kargs talks to rpm-ostreed over D-Bus
+Wants=dbus.socket
+After=local-fs.target dbus.socket
 DefaultDependencies=no
 
 [Service]
