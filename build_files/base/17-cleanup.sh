@@ -36,6 +36,7 @@ systemctl enable ufw.service
 if [[ -f /usr/lib/systemd/system/blossomos-licensed.socket ]]; then
     systemctl enable blossomos-licensed.socket
 fi
+systemctl enable polmand.service
 systemctl enable blossomos-snapper-setup.service
 systemctl enable blossomos-snapper-exclude.service
 systemctl enable blossomos-home-reset.service

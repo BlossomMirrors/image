@@ -342,7 +342,7 @@ def read_env(path):
 
 # System extensions systemd-sysext may merge read-only into /usr without
 # that counting as an unlocked /usr.
-ALLOWED_SYSEXTS = {"easyanticheat_eos"}
+ALLOWED_SYSEXTS = {"easyanticheat_eos", "polman"}
 SYSEXT_DIR = "/run/systemd/sysext"
 
 def usr_overlay():

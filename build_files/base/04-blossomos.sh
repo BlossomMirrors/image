@@ -56,6 +56,10 @@ dnf5 -y install \
 # not fatal, until the repository carries it, so image builds keep working.
 dnf5 -y install --enablerepo="${REPO_ID}" --skip-unavailable blossomos-licensed
 
+# The Policy Manager (BlossomOS Pro). Brings fapolicyd, which stays off
+# until a policy blocks programs.
+dnf5 -y install --enablerepo="${REPO_ID}" polman
+
 # Use our sweeping-bar theme instead of the stock spinner; 19-initramfs.sh
 # rebuilds the initramfs later in the build and will pick this up
 plymouth-set-default-theme blossom
