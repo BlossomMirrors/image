@@ -51,10 +51,6 @@ source /ctx/build_files/shared/copr-helpers.sh
 
 # Base packages from Fedora repos - common to all versions
 
-# Prevent partial upgrading, major kde version updates black screened
-# https://github.com/ublue-os/aurora/issues/1227
-dnf5 versionlock add plasma-desktop
-
 mapfile -t FEDORA_PACKAGES < <(grep -v '^#\|^[[:space:]]*$' /ctx/build_files/base/packages.dnf)
 
 # Version-specific Fedora package additions
