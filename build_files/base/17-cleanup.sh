@@ -45,6 +45,9 @@ systemctl disable blossomos-recovery-sync.service
 systemctl enable blossomos-recovery-sync.timer
 systemctl enable blossomos-recovery-sync.path
 systemctl enable blossomos-recovery-boot-ok.service
+if [[ -f /usr/lib/systemd/system/blossomos-recovery-build.service ]]; then
+    systemctl enable blossomos-recovery-build.service
+fi
 systemctl enable snapper-timeline.timer
 systemctl enable snapper-cleanup.timer
 systemctl enable blossomos-bootmsg.service
