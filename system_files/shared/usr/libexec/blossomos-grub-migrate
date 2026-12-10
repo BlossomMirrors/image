@@ -25,6 +25,16 @@ sync_lockdown_karg() {
 }
 sync_lockdown_karg || echo "Could not sync lockdown=integrity with the secure boot state" >&2
 
+# The Macs' USB-C (Thunderbolt 3) ports only work with the PCIe ports in
+# compat mode. kargs.d can't limit it to Apple hardware, and other PCs keep
+# native PCIe hotplug and error reporting. Applies from the next boot on.
+sync_mac_karg() {
+    [[ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" == "Apple Inc." ]] || return 0
+    grep -qE '(^| )pcie_ports=' /proc/cmdline && return 0
+    rpm-ostree kargs --append-if-missing=pcie_ports=compat
+}
+sync_mac_karg || echo "Could not add pcie_ports=compat for the Mac's USB-C ports" >&2
+
 # Lets a user's own edits to /etc/default/grub stick afterwards. The daemon
 # runs once per boot but only actually migrates if this stamp is missing.
 if [[ -f "$version_stamp" ]]; then
