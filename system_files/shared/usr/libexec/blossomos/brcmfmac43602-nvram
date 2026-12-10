@@ -6,19 +6,6 @@ TEMPLATES=/usr/share/blossomos/brcmfmac43602
 RUNTIME=/run/blossomos-brcmfmac43602
 FIRMWARE=/run/blossomos-firmware
 
-# The Macs' Broadcom firmware stops answering as soon as it joins a network
-# when its DMA goes through IOMMU translation, and the anti-cheat kargs make
-# that the default. Put only the Wi-Fi card's IOMMU group into passthrough,
-# which the kernel allows while no driver is bound, so before brcmfmac loads.
-if [[ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" == "Apple Inc." ]]; then
-    for dev in /sys/bus/pci/devices/*; do
-        [[ "$(cat "$dev/vendor" 2>/dev/null)" == 0x14e4 && "$(cat "$dev/class" 2>/dev/null)" == 0x0280* ]] || continue
-        group=$(readlink -f "$dev/iommu_group" 2>/dev/null) || continue
-        [[ -w "$group/type" && "$(cat "$group/type" 2>/dev/null)" != identity ]] || continue
-        echo identity > "$group/type" 2>/dev/null || echo "brcmfmac: could not put $(basename "$dev") into IOMMU passthrough" >&2
-    done
-fi
-
 found=
 for dev in /sys/bus/pci/devices/*; do
     [[ "$(cat "$dev/vendor" 2>/dev/null)" == 0x14e4 && "$(cat "$dev/device" 2>/dev/null)" == 0x43ba ]] && found=1 && break
