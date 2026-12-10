@@ -25,15 +25,23 @@ sync_lockdown_karg() {
 }
 sync_lockdown_karg || echo "Could not sync lockdown=integrity with the secure boot state" >&2
 
-# The Macs' USB-C (Thunderbolt 3) ports only work with the PCIe ports in
-# compat mode. kargs.d can't limit it to Apple hardware, and other PCs keep
-# native PCIe hotplug and error reporting. Applies from the next boot on.
-sync_mac_karg() {
+# Macs need two kernel arguments that kargs.d can't limit to Apple hardware:
+# - pcie_ports=compat: their USB-C (Thunderbolt 3) ports only work with the
+#   PCIe ports in compat mode; other PCs keep native hotplug and error reporting
+# - iommu.passthrough=1: their Broadcom Wi-Fi firmware stops answering as soon
+#   as it joins a network when its DMA goes through IOMMU translation, which the
+#   anti-cheat kargs turn on. Easy Anti-Cheat doesn't run on Macs anyway.
+# Applies from the next boot on.
+sync_mac_kargs() {
     [[ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" == "Apple Inc." ]] || return 0
-    grep -qE '(^| )pcie_ports=' /proc/cmdline && return 0
-    rpm-ostree kargs --append-if-missing=pcie_ports=compat
+    local args=()
+    grep -qE '(^| )pcie_ports=' /proc/cmdline || args+=(--append-if-missing=pcie_ports=compat)
+    grep -qE '(^| )iommu\.passthrough=0( |$)' /proc/cmdline && args+=(--delete-if-present=iommu.passthrough=0)
+    grep -qE '(^| )iommu\.passthrough=1( |$)' /proc/cmdline || args+=(--append-if-missing=iommu.passthrough=1)
+    [[ ${#args[@]} -gt 0 ]] || return 0
+    rpm-ostree kargs "${args[@]}"
 }
-sync_mac_karg || echo "Could not add pcie_ports=compat for the Mac's USB-C ports" >&2
+sync_mac_kargs || echo "Could not set the Mac kernel arguments (pcie_ports=compat, iommu.passthrough=1)" >&2
 
 # Lets a user's own edits to /etc/default/grub stick afterwards. The daemon
 # runs once per boot but only actually migrates if this stamp is missing.
