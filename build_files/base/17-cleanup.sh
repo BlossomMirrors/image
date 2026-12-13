@@ -91,6 +91,8 @@ systemctl enable fedora-atomic-desktop-mandb-update.timer
 # once, which preinstall.d can't express (one branch per app id)
 systemctl disable blossomos-flatpak-kstyle-branches.service
 systemctl enable blossomos-flatpak-kstyle-branches.timer
+systemctl disable blossomos-flatpak-gl32.service
+systemctl enable blossomos-flatpak-gl32.timer
 
 # disable sunshine service
 systemctl --global disable app-dev.lizardbyte.app.Sunshine.service

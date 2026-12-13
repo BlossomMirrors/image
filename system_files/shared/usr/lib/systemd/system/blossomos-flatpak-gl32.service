@@ -1,0 +1,8 @@
+[Unit]
+Description=Install the Flatpak i386 compat and GL driver extensions apps need
+After=network-online.target flatpak-preinstall.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/blossomos-flatpak-gl32
