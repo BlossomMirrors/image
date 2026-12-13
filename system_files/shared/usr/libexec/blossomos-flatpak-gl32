@@ -1,0 +1,58 @@
+#!/usr/bin/bash
+# Flatpak apps with 32-bit support (Steam above all) need the i386 compat
+# runtime and a 32-bit GL driver for their runtime branch, but flatpak never
+# installs those by itself: Compat.i386 and GL32 are no-autodownload, and the
+# NVIDIA GL extensions follow the host driver, which here only changes with
+# an image update, so a later `flatpak update` never gets to fetch them.
+# Steam's own hint then names the NVIDIA one on the runtime branch, but
+# Flathub publishes GL.nvidia-* and GL32.nvidia-* only on branch 1.4.
+#
+# Install what's missing into the system installation, which apps from
+# per-user installations find their extensions in too.
+set -euo pipefail
+
+if ! flatpak remotes --system --columns=name | grep -qx flathub; then
+    echo "blossomos-flatpak-gl32: flathub remote not present, skipping" >&2
+    exit 0
+fi
+
+# Runtime branches of every installed app, system-wide and per user, that
+# declares the i386 compat extension point
+branches=()
+for meta in /var/lib/flatpak/app/*/current/active/metadata \
+    /var/home/*/.local/share/flatpak/app/*/current/active/metadata \
+    /home/*/.local/share/flatpak/app/*/current/active/metadata; do
+    [[ -r "$meta" ]] || continue
+    grep -qx '\[Extension org.freedesktop.Platform.Compat.i386\]' "$meta" || continue
+    runtime="$(sed -n 's|^runtime=org\.freedesktop\.Platform/[^/]*/||p' "$meta" | head -n1)"
+    [[ -n "$runtime" ]] && branches+=("$runtime")
+done
+
+nvidia=""
+if [[ -r /sys/module/nvidia/version ]]; then
+    nvidia="nvidia-$(tr . - </sys/module/nvidia/version)"
+fi
+
+refs=()
+if [[ -n "$nvidia" ]]; then
+    refs+=("org.freedesktop.Platform.GL.$nvidia//1.4")
+    [[ ${#branches[@]} -gt 0 ]] && refs+=("org.freedesktop.Platform.GL32.$nvidia//1.4")
+fi
+for b in $(printf '%s\n' "${branches[@]}" | sort -u); do
+    refs+=("org.freedesktop.Platform.Compat.i386//$b" "org.freedesktop.Platform.GL32.default//$b")
+done
+
+missing=()
+for ref in "${refs[@]}"; do
+    flatpak info --system "$ref" >/dev/null 2>&1 || missing+=("$ref")
+done
+[[ ${#missing[@]} -gt 0 ]] || exit 0
+
+# One at a time: Flathub builds the NVIDIA extensions a little after each
+# driver release, and a ref it doesn't have yet mustn't hold up the others.
+# The timer tries again later.
+status=0
+for ref in "${missing[@]}"; do
+    flatpak install --system -y --noninteractive flathub "$ref" || status=1
+done
+exit "$status"

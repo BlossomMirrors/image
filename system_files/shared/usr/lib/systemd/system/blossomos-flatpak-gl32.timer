@@ -1,0 +1,9 @@
+[Unit]
+Description=Install the Flatpak i386 compat and GL driver extensions after startup and every few hours
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
