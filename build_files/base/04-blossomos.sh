@@ -40,6 +40,7 @@ dnf5 -y install \
     blossom-recovery \
     blossom-p2pupdated \
     blossom-welcome \
+    blossom-switch \
     quick-appearance-kcm \
     dmemcg-booster \
     kcgroups-dmemcg \
