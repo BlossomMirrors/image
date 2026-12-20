@@ -12,7 +12,7 @@ HOME_URL="https://blossomos.org/"
 DOCUMENTATION_URL="https://docs.blossomos.org"
 SUPPORT_URL="https://community.blossomos.org"
 BUG_SUPPORT_URL="https://community.blossomos.org"
-CODE_NAME="Sakura"
+CODE_NAME="Ursula"
 VERSION="${VERSION:-00.00000000}"
 
 IMAGE_INFO="/usr/share/ublue-os/image-info.json"
