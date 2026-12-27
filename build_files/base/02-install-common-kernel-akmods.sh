@@ -22,7 +22,7 @@ KERNEL_FLAVOR="${KERNEL_FLAVOR:-ublue}"
 # ublue-os akmods image, whose ostree.linux label carries a fc45 dist tag,
 # but repo.blossomos.org's kernel package NVR does not carry one. Bump this
 # by hand whenever a new kernel build is published to repo.blossomos.org.
-BLOSSOM_KERNEL_VERSION="7.3.4-300"
+BLOSSOM_KERNEL_VERSION="7.3.11-300"
 
 blossom_repo_setup
 
