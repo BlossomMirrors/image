@@ -269,6 +269,7 @@ EXCLUDED_PACKAGES=(
     fcitx-qt5
     isoimagewriter
     kamoso
+    kaccounts-fedora
 )
 
 # Version-specific package exclusions
