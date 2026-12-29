@@ -411,6 +411,11 @@ rechunk $image="blossomos" $tag="latest" $flavor="main" ghcr="0" pipeline="0" $p
     echo "::endgroup::"
     echo "::group:: Rechunker"
 
+    # rechunk indexes its update matrix by ISO week but only allocates slots 0-52,
+    # so any package updated in a week 53 (e.g. 2026-12-28 to 2027-01-03) crashes it
+    # for as long as that update is less than a year old. Give it room for week 53.
+    week53_fix="sed -i -e 's/n_segments = 53\$/n_segments = 54/' -e 's/n_segments = 106\$/n_segments = 108/' /usr/local/lib/python3*/site-packages/rechunk/utils.py"
+
     # Run Rechunker
     ${SUDOIF} ${PODMAN} run --rm \
         --pull=${PULL_POLICY} \
@@ -430,7 +435,7 @@ rechunk $image="blossomos" $tag="latest" $flavor="main" ghcr="0" pipeline="0" $p
         --env REVISION="$SHA" \
         --user 0:0 \
         "${rechunker}" \
-        /sources/rechunk/3_chunk.sh
+        bash -c "${week53_fix} && exec /sources/rechunk/3_chunk.sh"
 
     # Fix Permissions of OCI
     ${SUDOIF} find ${OUT_NAME} -type d -exec chmod 0755 {} \; || true
