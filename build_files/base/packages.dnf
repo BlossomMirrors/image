@@ -247,3 +247,7 @@ google-noto-sans-egyptian-hieroglyphs-fonts
 
 # Native Compatibility
 openssl3-libs
+
+# Containers
+podman
+podman-compose

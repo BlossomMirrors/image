@@ -23,8 +23,8 @@ systemctl disable mullvad-early-boot-blocking.service
 # oom_score_adj of unfocused app windows so that one picks those first.
 systemctl disable systemd-oomd.service
 systemctl disable systemd-oomd.socket
-# Speed up systemd startup by disabling NetworkManager-wait-online.service
-systemctl disable NetworkManager-wait-online.service
+# Disabling NetworkManager-wait-online.service would break some containers
+systemctl enable NetworkManager-wait-online.service
 # Enable all other neccesary services
 systemctl enable brew-setup.service
 systemctl enable blossomos-groups.service
